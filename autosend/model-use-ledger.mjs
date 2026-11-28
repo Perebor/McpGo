@@ -14,6 +14,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {KNOWN_WORK_POLICIES} from './work-result.mjs';
+import {readLocalProductivity} from './local-cycle-ledger.mjs';
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SOURCE='LOCAL_AUTOSEND_RECEIPT_NOT_PROVIDER_SIGNED';
@@ -223,7 +224,7 @@ export function readModelUsageSummary(file){
     db.prepare(`SELECT project,agent,COUNT(*) AS n FROM verified_work_links
     GROUP BY project,agent`).all():[];
   const totals=new Map(verified.map(x=>[x.project+'\\x00'+x.agent,x.n]));
-  return rows.map(r=>({...r,verified_git_work_links:totals.get(r.project+'\\x00'+r.agent)||0,
+  return rows.map(r=>({...r,...(r.project.startsWith('task:')&&UUID.test(r.project.slice(5))?{local_productivity:readLocalProductivity(file,r.project.slice(5))}:{}),verified_git_work_links:totals.get(r.project+'\\x00'+r.agent)||0,
     work_links_meaning:'TEMPORALLY_ASSOCIATED_NOT_CAUSALLY_PROVEN',
     provider_confirmed_model_calls:null,
     input_tokens:null,output_tokens:null,cost_measurement:'UNKNOWN',

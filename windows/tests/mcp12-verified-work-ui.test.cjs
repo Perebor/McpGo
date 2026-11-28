@@ -14,3 +14,11 @@ test('MCP-12 work result label cannot imply causality or provider-billed tokens'
  assert.doesNotMatch(src,/экономия.*\d+\s*(руб|₽|%)/i);
  assert.match(src,/не.*причинн|не.*доказыва/i);
 });
+
+test('MCP-12 UI separately displays measured local productivity and unknown provider usage',()=>{
+ assert.match(src,/local_productivity/);
+ assert.match(src,/productiveCycles/);
+ assert.match(src,/codeCommits/);
+ assert.match(src,/testsPassed/);
+ assert.match(src,/точные вызовы моделей, токены и стоимость: UNKNOWN/);
+});

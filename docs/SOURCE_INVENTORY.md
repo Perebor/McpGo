@@ -138,7 +138,8 @@
 | `autosend/github-work-adapter.mjs` | 152 | `48db0038c4c64409` |
 | `autosend/guarded-send.mjs` | 196 | `bb23cae344db5775` |
 | `autosend/handoff-coordinator.mjs` | 223 | `d2f0d093ff6f0bd6` |
-| `autosend/model-use-ledger.mjs` | 248 | `e0f62445411e86bf` |
+| `autosend/local-cycle-ledger.mjs` | 131 | `0b93d68df1548106` |
+| `autosend/model-use-ledger.mjs` | 249 | `ce29f6bd3832d7fd` |
 | `autosend/persistent-tabs.mjs` | 119 | `46892a26b2ea6551` |
 | `autosend/preview-check.mjs` | 80 | `d0181e58cf7ef9e4` |
 | `autosend/reconciliation.mjs` | 166 | `0476f93271a06880` |
@@ -163,6 +164,7 @@
 | `autosend/tests/handoff-real-hub-e2e.test.mjs` | 166 | `6d7bce74c677af42` |
 | `autosend/tests/handoff-unlock.test.mjs` | 64 | `54405e8c4515f962` |
 | `autosend/tests/live-work-evidence.manual.mjs` | 44 | `dccbabae3fa1f897` |
+| `autosend/tests/local-cycle-ledger.test.mjs` | 76 | `492144fcf3a59ff3` |
 | `autosend/tests/local-security.test.mjs` | 63 | `fc6ba1f736a713ac` |
 | `autosend/tests/mcp03-browser-generation.test.mjs` | 63 | `d199f7821cfa2dd3` |
 | `autosend/tests/mcp03-generation-race.test.mjs` | 115 | `a880b7a2bab21a65` |
@@ -252,7 +254,7 @@
 | `windows/app/onboarding.cjs` | 63 | `bc4191e562a54379` |
 | `windows/app/preload.cjs` | 34 | `4fcf1713f29fe030` |
 | `windows/app/project-view.js` | 106 | `8e1c3afca331ccc9` |
-| `windows/app/renderer.js` | 891 | `e16f9f11fe9f8f8d` |
+| `windows/app/renderer.js` | 896 | `20d933702f3041a5` |
 | `windows/app/runtime.cjs` | 688 | `ca2306655abce0a2` |
 | `windows/app/settings.cjs` | 129 | `b3872286f24021ff` |
 | `windows/app/skills.cjs` | 21 | `92cadd2cdc79f687` |
@@ -289,7 +291,7 @@
 | `windows/tests/mcp10-execution-packaging.test.cjs` | 17 | `ba18751a9bfed122` |
 | `windows/tests/mcp11-handoff-packaging.test.cjs` | 17 | `681edb8c8687b8b8` |
 | `windows/tests/mcp12-usage-packaging.test.cjs` | 17 | `d5ef9b919f236fe5` |
-| `windows/tests/mcp12-verified-work-ui.test.cjs` | 16 | `88a4a632a0ec2e6f` |
+| `windows/tests/mcp12-verified-work-ui.test.cjs` | 24 | `79103aa900f5df08` |
 | `windows/tests/mcp13-project-view.test.cjs` | 174 | `c1d328123b5e9df1` |
 | `windows/tests/mcp36-browser-ledger-packaging.test.cjs` | 34 | `db0096167a907673` |
 | `windows/tests/mcp36-ci-runtime.test.cjs` | 25 | `fb6d339c4b6d7259` |
@@ -304,8 +306,8 @@
 | `windows/tests/supervisor.test.cjs` | 91 | `23b086a9d6ad48c2` |
 | `windows/tests/ui-parity.test.cjs` | 156 | `8a6bd601e1b31940` |
 | `windows/tests/updates.test.cjs` | 73 | `5944c567cb741ed7` |
-| `windows/verify-build.py` | 118 | `7d88de9161dfedfe` |
+| `windows/verify-build.py` | 118 | `e31baf1fe022ac70` |
 
-Всего файлов в выбранном source-only срезе: **299**.
+Всего файлов в выбранном source-only срезе: **301**.
 
 Важно: отсутствие файла в этом инвентаре не доказывает отсутствие выполняемого кода где-либо на диске. Исторические или генерируемые компоненты намеренно исключены; для публичного исходного архива требуется отдельный полный аудит tree.
