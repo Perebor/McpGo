@@ -51,7 +51,7 @@ test('independent host reattaches across controller exit and install replacement
  const secret='fixture-only-not-a-real-extension-credential';
  const config={resourceRoot:f.install,userData:f.profile,token:secret,
   args:['--host','127.0.0.1','--port',String(p),'--extension','--background','--shared-browser-context'],
-  environment:{PLAYWRIGHT_MCP_SESSION_NAME:'MCPGO AutoSend',PLAYWRIGHT_MCP_SESSION_COLOR:'blue'},leaseMs:15000,holdMs:20000};
+  environment:{PLAYWRIGHT_MCP_SESSION_NAME:'MCPGO AutoSend',PLAYWRIGHT_MCP_SESSION_COLOR:'blue'},leaseMs:15000,holdMs:120000};
  let client=new BrowserServiceClient(config);
  f.cleanup=async()=>{try{const s=await client.inspect();if(s.state==='READY')await client.stop(s.generation);for(let i=0;i<80;i++){try{await fetch('http://127.0.0.1:'+p);await delay(50)}catch{break}}}catch{}};
  // First controller is a separate process, which exits after an authenticated handoff.
@@ -99,7 +99,23 @@ test('independent host reattaches across controller exit and install replacement
  assert.equal(attempts,2);assert.equal(record.state,'running');assert.equal(record.child.pid,before.pid);
  const recovered=await client.inspect();assert.equal(recovered.generation,before.generation);assert.equal(recovered.hostPid,before.hostPid);assert.equal((await readBackend()).pid,before.pid);
  assert.equal(readBrowserGeneration(generationFile,{requireManaged:true}),after.generation);
- controllerRuntime.running=false;
+ // Exercise the new coordinator with the real authenticated independent host.
+ // Controller stop leaves the backend intact; no raw host PID kill is used.
+ const {createUpdateHandoff}=require('../app/update-handoff.cjs');
+ const {assessUpgradeSafety}=require('../app/upgrade-safety.cjs');
+ const crypto=require('node:crypto'),stateFile=path.join(f.profile,'AutoSend','tasks.json');
+ const task={id:'fixture-task',enabled:false,status:'paused',delivery_count:0};
+ fs.writeFileSync(stateFile,JSON.stringify({version:1,tasks:[task],attempts:[]}));
+ const preflight=()=>assessUpgradeSafety({stateFile,live:{ok:true,tasks:[task]},healthEvidence:{checkedAt:Date.now(),th:{active:0,interactive_sessions:0},bh:{browserQueue:{active:false,waiting:0}}}});
+ record.browserService=client;
+ let stopping;
+ const coord=createUpdateHandoff({profile:f.profile,preflight,fingerprint:()=>crypto.createHash('sha256').update(fs.readFileSync(stateFile)).digest('hex'),hold:()=>controllerRuntime.prepareBrowserUpdate(),confirmHeld:()=>controllerRuntime.confirmBrowserUpdate(),requestQuit:()=>{stopping=controllerRuntime.stop(new Set(),{preserveForUpdate:true})}});
+ const req={version:1,kind:'mcpgo-update-handoff',requestId:crypto.randomUUID(),phase:'prepare'};
+ const h=await coord.handle(req);assert.equal(h.status,'HELD');
+ assert.equal((await coord.handle({...req,phase:'exit'})).status,'EXIT_REQUESTED');assert.equal(await stopping,true);
+ assert.equal((await readBackend()).pid,before.pid);
+ const retained=await client.inspect();assert.equal(retained.hostPid,before.hostPid);assert.equal(retained.generation,before.generation);
+ const attached=await client.ensure();assert.equal(attached.pid,before.pid);assert.equal(attached.generation,before.generation);
  assert.equal(await client.stopAndWait(after.generation),true);
  assert.equal(readBrowserGeneration(generationFile,{requireManaged:true}),null);
  await assert.rejects(readBackend());

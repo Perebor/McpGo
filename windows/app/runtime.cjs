@@ -373,6 +373,28 @@ class Runtime {
       }else blocked(retryable?'HOST_LEASE_UNKNOWN':code);
     }finally{record.renewing=false;}
   }
+  async upgradeHealthEvidence(read=connectionHealth.readTelemetry){
+    const generation=this.generation,terminal=this.entries.get('terminal'),proxy=this.entries.get('proxy'),started=Date.now();
+    const valid=()=>this.running&&this.generation===generation&&this.entries.get('terminal')===terminal&&this.entries.get('proxy')===proxy&&
+      terminal?.state==='running'&&terminal.child?.exitCode===null&&proxy?.state==='running'&&proxy.child?.exitCode===null;
+    if(!valid())return null;
+    try{
+      const [th,bh]=await Promise.all([read('http://127.0.0.1:12848/health'),read('http://127.0.0.1:8940/healthz')]);
+      if(!valid()||Date.now()-started>10000||!th||!bh)return null;
+      return {checkedAt:started,th,bh};
+    }catch{return null}
+  }
+  async confirmBrowserUpdate(){
+    const handoff=this.browserHandoff,record=handoff?.record;
+    const valid=()=>this.running&&handoff===this.browserHandoff&&record&&this.entries.get('autosendBrowser')===record&&
+      record.state==='running'&&!record.holding&&!record.renewing&&handoff.leaseUntil>Date.now()+60000;
+    if(!valid())throw Error('HOST_HANDOFF_UNKNOWN');
+    const proof=await record.browserService.inspect();
+    if(!valid()||proof.state!=='READY'||proof.generation!==record.hostGeneration||
+       proof.hostPid!==record.hostPid||proof.pid!==record.hostBackendPid||
+       proof.leaseUntil!==handoff.leaseUntil)throw Error('HOST_HANDOFF_UNKNOWN');
+    return {generation:proof.generation,hostPid:proof.hostPid,backendPid:proof.pid,leaseUntil:proof.leaseUntil};
+  }
   async prepareBrowserUpdate(){
     const record=this.entries.get('autosendBrowser');
     if(!this.running||record?.state!=='running'||!record.browserService||!record.hostGeneration)throw Error('HOST_NOT_READY');
@@ -384,7 +406,7 @@ class Runtime {
       const pending=record.browserService.hold(record.hostGeneration);
       record.hostControl=pending.catch(()=>{});
       const result=await pending;
-      if(!this.running||this.entries.get('autosendBrowser')!==record||result.state!=='READY'||result.generation!==record.hostGeneration||result.pid!==record.child?.pid||!Number.isSafeInteger(result.leaseUntil)||result.leaseUntil<=Date.now())throw Error('HOST_HANDOFF_UNKNOWN');
+      if(!this.running||this.entries.get('autosendBrowser')!==record||result.state!=='READY'||result.generation!==record.hostGeneration||result.pid!==record.child?.pid||result.hostPid!==record.hostPid||result.pid!==record.hostBackendPid||!Number.isSafeInteger(result.leaseUntil)||result.leaseUntil<=Date.now()||result.leaseUntil>Date.now()+900000)throw Error('HOST_HANDOFF_UNKNOWN');
       record.hostLeaseUntil=result.leaseUntil;this.browserHandoff={record,leaseUntil:result.leaseUntil};
       return {status:'HELD',leaseUntil:result.leaseUntil};
     }finally{record.holding=false;}

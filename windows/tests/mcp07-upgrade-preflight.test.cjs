@@ -117,3 +117,16 @@ test('MCP-07 no path traversal or outside-profile reads from fingerprint allowli
   assert.throws(()=>snapshotSensitiveState(dir,['AutoSend/tasks.json','AutoSend/tasks.json']),/DUPLICATE_UPGRADE_FILE/);
  });
 });
+
+test('MCP-07 refuses any paused task with unresolved smart action in live or durable state',()=>{
+ sandbox(dir=>{
+  const {stateFile,task}=valid(dir);
+  for(const side of ['disk','live']){
+   const pending={...task,smart_v2_pending_action:{kind:'fixture'}};
+   fs.writeFileSync(stateFile,JSON.stringify({version:1,tasks:[side==='disk'?pending:task],attempts:[]}));
+   const current=live(task);if(side==='live')current.tasks[0].smart_v2_pending_action=pending.smart_v2_pending_action;
+   const proof=assessUpgradeSafety({stateFile,live:current,healthEvidence:evidence(),now:NOW});
+   assert.equal(proof.status,'BLOCKED');assert.equal(proof.canInstall,false);
+  }
+ });
+});

@@ -251,17 +251,19 @@
 | `windows/app/health-contract.cjs` | 204 | `d0900646ecd47af4` |
 | `windows/app/index.html` | 118 | `b422151d716cf3ff` |
 | `windows/app/local-api.cjs` | 55 | `9a6dc55b1d117c5e` |
-| `windows/app/main.cjs` | 270 | `9d6e0509e0d4d24c` |
+| `windows/app/main.cjs` | 303 | `74bfbfb8a3d4b9ce` |
 | `windows/app/onboarding.cjs` | 63 | `bc4191e562a54379` |
 | `windows/app/preload.cjs` | 34 | `4fcf1713f29fe030` |
 | `windows/app/project-view.js` | 106 | `8e1c3afca331ccc9` |
 | `windows/app/renderer.js` | 896 | `20d933702f3041a5` |
-| `windows/app/runtime.cjs` | 688 | `ca2306655abce0a2` |
+| `windows/app/runtime.cjs` | 710 | `c08056f84338b056` |
 | `windows/app/settings.cjs` | 129 | `b3872286f24021ff` |
 | `windows/app/skills.cjs` | 21 | `92cadd2cdc79f687` |
 | `windows/app/style.css` | 205 | `910cb9973fc6d627` |
+| `windows/app/update-handoff.cjs` | 128 | `9e7975fe6a67383c` |
+| `windows/app/update-mailbox.cjs` | 98 | `226cc44e268556a6` |
 | `windows/app/updates.cjs` | 87 | `2f002f3e87959bb7` |
-| `windows/app/upgrade-safety.cjs` | 126 | `c7ed22a76f4f85d3` |
+| `windows/app/upgrade-safety.cjs` | 128 | `5679b015a83776f7` |
 | `windows/app/upgrade-transaction.cjs` | 138 | `ed6c5fa5ae71784b` |
 | `windows/app/wizard-doctor.cjs` | 15 | `614b75f2736e97d0` |
 | `windows/onboarding_cli.py` | 141 | `3e79b6fab9296723` |
@@ -272,7 +274,7 @@
 | `windows/tests/autosend-hotfix-regression.test.cjs` | 75 | `e88b019755fa8d78` |
 | `windows/tests/browser-agent-parity.test.cjs` | 43 | `70fa9359ce43c8fa` |
 | `windows/tests/browser-compat.test.cjs` | 23 | `1b55c2f4f5cb86b0` |
-| `windows/tests/browser-service-continuity.test.cjs` | 114 | `7ce641d1191f3516` |
+| `windows/tests/browser-service-continuity.test.cjs` | 130 | `fcd4a690b891df54` |
 | `windows/tests/diagnostics.test.cjs` | 41 | `067b0b874c1ae6cc` |
 | `windows/tests/fixtures/mcp13-mock-preload.js` | 59 | `ce048bba9c92ae0e` |
 | `windows/tests/fixtures/mcp13-ui-server.cjs` | 31 | `39b61ff53f6a056c` |
@@ -283,8 +285,9 @@
 | `windows/tests/mcp06-health-contract.test.cjs` | 173 | `2c22ae2080c6a661` |
 | `windows/tests/mcp06-health-ui.test.cjs` | 38 | `333abe27e83df0f5` |
 | `windows/tests/mcp06-persistent-restart-budget.test.cjs` | 105 | `42dc9877c40d4b46` |
+| `windows/tests/mcp07-native-handoff.test.cjs` | 135 | `0fd8826ab2b7a014` |
 | `windows/tests/mcp07-transaction.test.cjs` | 102 | `60b6020a062e2898` |
-| `windows/tests/mcp07-upgrade-preflight.test.cjs` | 119 | `3fd6564b31412f8c` |
+| `windows/tests/mcp07-upgrade-preflight.test.cjs` | 132 | `8a2ac4738ca3b72c` |
 | `windows/tests/mcp07-upgrade-ui.test.cjs` | 63 | `2467c641456f5997` |
 | `windows/tests/mcp08-09-runtime-packaging.test.cjs` | 15 | `19d590f3dce8c2e3` |
 | `windows/tests/mcp08-native-auth.test.cjs` | 60 | `2322cafcb53a7310` |
@@ -301,14 +304,14 @@
 | `windows/tests/onboarding-ui.test.cjs` | 77 | `3ef17920e476bfb0` |
 | `windows/tests/package.test.cjs` | 84 | `2adedcaf3f3a6a46` |
 | `windows/tests/python-runtime.test.cjs` | 54 | `939bbb842abb750c` |
-| `windows/tests/runtime.test.cjs` | 269 | `0f94ca2896d9938c` |
+| `windows/tests/runtime.test.cjs` | 278 | `bcc8298e9d2079d4` |
 | `windows/tests/settings.test.cjs` | 122 | `fd68e57b4b0c2677` |
 | `windows/tests/skills.test.cjs` | 41 | `afb59e0397546192` |
 | `windows/tests/supervisor.test.cjs` | 91 | `23b086a9d6ad48c2` |
 | `windows/tests/ui-parity.test.cjs` | 156 | `8a6bd601e1b31940` |
 | `windows/tests/updates.test.cjs` | 73 | `5944c567cb741ed7` |
-| `windows/verify-build.py` | 118 | `d4d67c0646d16fc6` |
+| `windows/verify-build.py` | 121 | `8bafb1c3c923590b` |
 
-Всего файлов в выбранном source-only срезе: **302**.
+Всего файлов в выбранном source-only срезе: **305**.
 
 Важно: отсутствие файла в этом инвентаре не доказывает отсутствие выполняемого кода где-либо на диске. Исторические или генерируемые компоненты намеренно исключены; для публичного исходного архива требуется отдельный полный аудит tree.

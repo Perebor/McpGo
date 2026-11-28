@@ -267,3 +267,12 @@ test('MCP-06 expired last proven lease must not initiate a new renewal',async t=
  const f=leaseFixture(t,async(g,p)=>p);const r=await f.start();r.hostLeaseUntil=Date.now()-1;r.renewAt=0;
  await f.agent.renewManagedBrowser();assert.equal(f.calls.length,0);assert.notEqual(r.state,'running');assert.equal(r.child,null);await f.agent.stop();
 });
+test('upgrade reads fresh fixed-endpoint quiescence rather than trusting cached idle telemetry',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'mcpgo-upgrade-health-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const agent=new Runtime({resourceRoot:root,userData:root,nodeExecutable:process.execPath,credentials:async()=>null});agent.running=true;
+ agent.entries.set('terminal',{state:'running',child:{pid:1,exitCode:null}});agent.entries.set('proxy',{state:'running',child:{pid:2,exitCode:null}});
+ agent.healthEvidence={checkedAt:Date.now(),th:{active:0,interactive_sessions:0},bh:{browserQueue:{active:false,waiting:0}}};
+ const calls=[];const fresh=await agent.upgradeHealthEvidence(async url=>{calls.push(url);return url.endsWith('/health')?{active:1,interactive_sessions:0}:{browserQueue:{active:false,waiting:0}}});
+ assert.equal(fresh.th.active,1);assert.deepEqual(calls.sort(),['http://127.0.0.1:12848/health','http://127.0.0.1:8940/healthz']);
+ const changed=await agent.upgradeHealthEvidence(async url=>{agent.entries.delete('proxy');return {active:0}});assert.equal(changed,null);
+});

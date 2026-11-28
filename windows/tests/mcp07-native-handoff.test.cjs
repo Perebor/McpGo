@@ -1,0 +1,135 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
+const {parseHandoffArgs,validateHandoffRequest,createUpdateHandoff}=require('../app/update-handoff.cjs');
+const id=()=>crypto.randomUUID();
+const request=(requestId,phase='prepare')=>({version:1,kind:'mcpgo-update-handoff',requestId,phase});
+function fixture(t){
+ const profile=fs.mkdtempSync(path.join(os.tmpdir(),'mcpgo-update-handoff-'));
+ t.after(()=>fs.rmSync(profile,{recursive:true,force:true}));
+ const clock={now:Date.now()},state={status:'READY_FOR_BACKUP',fingerprint:'a'.repeat(64),held:null,holdCalls:0,quitCalls:0};
+ const proof={generation:id(),hostPid:12345,backendPid:12346,leaseUntil:clock.now+900000};
+ const deps={profile,now:()=>clock.now,preflight:async()=>({status:state.status,reason:state.status==='READY_FOR_BACKUP'?'QUIESCENT':'ACTIVE_LOCAL_OPERATION'}),fingerprint:()=>state.fingerprint,
+  hold:async()=>{state.holdCalls++;state.held=proof;return {status:'HELD',leaseUntil:proof.leaseUntil}},
+  confirmHeld:async()=>state.held,requestQuit:()=>{state.quitCalls++}};
+ return {profile,clock,state,proof,deps,controller:createUpdateHandoff(deps),read:key=>JSON.parse(fs.readFileSync(path.join(profile,'UpgradeHandoff',key+'.json'),'utf8'))};
+}
+test('native arguments are exact and have no path, command or installer authority',()=>{
+ const key=id();
+ assert.deepEqual(parseHandoffArgs(['--mcpgo-prepare-update='+key]),request(key));
+ assert.deepEqual(parseHandoffArgs(['--mcpgo-exit-update='+key]),request(key,'exit'));
+ assert.equal(parseHandoffArgs([]),null);
+ for(const args of [['--mcpgo-prepare-update=../../evil'],['--mcpgo-exit-update='+key,'--other'],['--mcpgo-prepare-update='+key,'--mcpgo-exit-update='+key]])assert.throws(()=>parseHandoffArgs(args),/INVALID/);
+ assert.equal(validateHandoffRequest({...request(key),path:'C:\\bad.exe'}),null);
+});
+test('headless preparation holds exactly once, exit rechecks and leaves durable intent rather than claiming success',async t=>{
+ const f=fixture(t),key=id();
+ const p=await f.controller.handle(request(key));
+ assert.equal(p.status,'HELD');assert.equal(f.read(key).status,'HELD');assert.equal(f.state.holdCalls,1);assert.equal(f.state.quitCalls,0);
+ assert.equal((await f.controller.handle(request(key))).status,'HELD');assert.equal(f.state.holdCalls,1);
+ const x=await f.controller.handle(request(key,'exit'));
+ assert.equal(x.status,'EXIT_REQUESTED');assert.equal(f.read(key).status,'EXIT_REQUESTED');assert.equal(f.state.quitCalls,1);
+ assert.equal((await f.controller.handle(request(key,'exit'))).status,'EXIT_REQUESTED');assert.equal(f.state.quitCalls,1);
+});
+test('blocked or unknown preflight does not hold or quit',async t=>{
+ const f=fixture(t);
+ for(const status of ['BLOCKED','UNKNOWN']){
+  f.state.status=status;const key=id();
+  assert.equal((await f.controller.handle(request(key))).status,status);
+  assert.equal(f.read(key).status,status);
+ }
+ assert.equal(f.state.holdCalls,0);assert.equal(f.state.quitCalls,0);
+});
+test('changed tasks, changed host, stale lease and renewed activity all refuse exit',async t=>{
+ for(const mutate of [f=>f.state.fingerprint='b'.repeat(64),f=>f.state.held={...f.proof,backendPid:999},f=>f.clock.now=f.proof.leaseUntil-1000,f=>f.state.status='BLOCKED']){
+  const f=fixture(t),key=id();await f.controller.handle(request(key));mutate(f);
+  assert.equal((await f.controller.handle(request(key,'exit'))).status,'BLOCKED');
+  assert.equal(f.state.quitCalls,0);
+ }
+});
+test('restart cannot reuse prior hold, concurrent commands do not duplicate it, lost hold reply is unknown',async t=>{
+ const f=fixture(t),key=id();
+ let release;f.deps.hold=async()=>{f.state.holdCalls++;await new Promise(r=>release=r);throw Error('uncertain')};
+ const c=createUpdateHandoff(f.deps),pending=c.handle(request(key));
+ while(!release)await new Promise(r=>setImmediate(r));
+ assert.equal((await c.handle(request(id()))).status,'BLOCKED');
+ release();assert.equal((await pending).status,'UNKNOWN');assert.equal(f.state.holdCalls,1);
+ assert.equal((await c.handle(request(key))).status,'UNKNOWN');assert.equal(f.state.holdCalls,1);
+ assert.equal((await c.handle(request(id()))).status,'BLOCKED');
+ const other=fixture(t),k=id();await other.controller.handle(request(k));
+ const restarted=createUpdateHandoff(other.deps);
+ assert.equal((await restarted.handle(request(k,'exit'))).status,'BLOCKED');assert.equal(other.state.quitCalls,0);
+});
+test('receipt file or directory redirection cannot authorize exit',async t=>{
+ const f=fixture(t),key=id();
+ await f.controller.handle(request(key));
+ const file=path.join(f.profile,'UpgradeHandoff',key+'.json');
+ fs.writeFileSync(file,JSON.stringify({...f.read(key),requestId:id()}));
+ assert.equal((await f.controller.handle(request(key,'exit'))).status,'BLOCKED');assert.equal(f.state.quitCalls,0);
+});
+
+test('native entrypoint uses fixed-profile mailbox and same readiness gate, not renderer automation',()=>{
+ const main=fs.readFileSync(path.join(__dirname,'../app/main.cjs'),'utf8');
+ assert.match(main,/submitUpdateRequest\(app\.getPath\('userData'\),nativeRequest\)/);
+ assert.match(main,/startUpdateMailbox\(\{profile:app\.getPath\('userData'\),handle:handleNativeUpdate\}/);
+ assert.match(main,/preflight:upgradeReadiness/);
+ assert.match(main,/confirmHeld:\(\)=>runtime\.confirmBrowserUpdate\(\)/);
+ assert.match(main,/catch\{app\.quit\(\);process\.exit\(2\)\}/);
+});
+test('native preparation is blocked by actual in-flight local measurement work',t=>{
+ const {measurementQuiescence}=require('../app/update-handoff.cjs'),{DatabaseSync}=require('node:sqlite');
+ const f=fixture(t),dir=path.join(f.profile,'AutoSend');fs.mkdirSync(dir);const file=path.join(dir,'usage.sqlite3');
+ const db=new DatabaseSync(file);db.exec('CREATE TABLE mcpgo_auto_cycle_jobs(phase TEXT)');
+ db.exec("INSERT INTO mcpgo_auto_cycle_jobs VALUES('OPEN')");assert.equal(measurementQuiescence(f.profile),true);
+ db.exec("INSERT INTO mcpgo_auto_cycle_jobs VALUES('COMPLETE_RUNNING')");assert.equal(measurementQuiescence(f.profile),false);
+ db.exec("UPDATE mcpgo_auto_cycle_jobs SET phase='BEGIN_RUNNING'");assert.equal(measurementQuiescence(f.profile),false);db.close();
+});
+const electron=process.env.MCPGO_TEST_ELECTRON_EXE||path.resolve(__dirname,'../node_modules/electron/dist/electron.exe');
+test('real Electron native mailbox command prepares and exits an isolated controller without a window',{timeout:30000,skip:process.platform!=='win32'||!fs.existsSync(electron)},async t=>{
+ const {spawn}=require('node:child_process'),{once}=require('node:events');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'mcpgo-electron-handoff-')),profile=path.join(root,'profile');fs.mkdirSync(profile);
+ const modulePath=path.resolve(__dirname,'../app/update-handoff.cjs'),mailboxPath=path.resolve(__dirname,'../app/update-mailbox.cjs');
+ const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(?:PATH|PATHEXT|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|TEMP|TMP|USERPROFILE|HOME|LOCALAPPDATA|APPDATA|PROGRAMFILES(?:\(X86\))?|USERNAME|OS|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE)$/i.test(k)));
+ const main=`const {app,BrowserWindow}=require('electron'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {parseHandoffArgs,createUpdateHandoff}=require(${JSON.stringify(modulePath)}),{startUpdateMailbox,submitUpdateRequest}=require(${JSON.stringify(mailboxPath)});
+const profile=process.env.MCPGO_FIXTURE_PROFILE;app.setPath('userData',profile);app.disableHardwareAcceleration();
+const req=parseHandoffArgs(process.argv.slice(2));
+if(req){try{submitUpdateRequest(profile,req);app.quit();process.exit(0)}catch{app.quit();process.exit(2)}}
+if(!app.requestSingleInstanceLock()){app.quit();process.exit(0)}
+let held=null;const controller=createUpdateHandoff({profile,preflight:async()=>({status:'READY_FOR_BACKUP'}),fingerprint:()=> 'a'.repeat(64),hold:async()=>{held={generation:crypto.randomUUID(),hostPid:11,backendPid:12,leaseUntil:Date.now()+900000};return {status:'HELD',leaseUntil:held.leaseUntil}},confirmHeld:async()=>held,requestQuit:()=>{fs.writeFileSync(path.join(profile,'window-count'),String(BrowserWindow.getAllWindows().length));app.quit()}});
+let mailbox;app.on('before-quit',()=>mailbox?.close());
+app.on('window-all-closed',()=>{});app.whenReady().then(()=>{mailbox=startUpdateMailbox({profile,handle:r=>controller.handle(r),intervalMs:50});setInterval(()=>{},1000);fs.writeFileSync(path.join(profile,'ready'),'ready')});`;
+ fs.writeFileSync(path.join(root,'package.json'),JSON.stringify({name:'mcpgo-native-handoff-fixture',version:'1.0.0',main:'main.cjs'}));fs.writeFileSync(path.join(root,'main.cjs'),main);
+ const children=[];let errors='';
+ function launch(...args){const p=spawn(electron,[root,...args],{env:{...env,MCPGO_FIXTURE_PROFILE:profile},windowsHide:true,stdio:['ignore','pipe','pipe']});children.push(p);p.stderr.on('data',b=>{errors=(errors+b).slice(-2000)});return p}
+ t.after(async()=>{for(const p of children)if(p.exitCode===null&&!p.killed){p.kill();await Promise.race([once(p,'exit'),new Promise(r=>setTimeout(r,2000))])}fs.rmSync(root,{recursive:true,force:true})});
+ const primary=launch();const exited=once(primary,'exit');
+ const waitFile=async(p,predicate)=>{for(let i=0;i<200;i++){if(fs.existsSync(p)){try{const x=predicate(fs.readFileSync(p,'utf8'));if(x)return x}catch{}}await new Promise(r=>setTimeout(r,50))}assert.fail('fixture evidence missing: '+path.basename(p)+' '+errors)};
+ await waitFile(path.join(profile,'ready'),s=>s==='ready');assert.equal(primary.exitCode,null,'primary died before secondary');const key=id(),receipt=path.join(profile,'UpgradeHandoff',key+'.json');
+ const secondary=launch('--mcpgo-prepare-update='+key);assert.equal((await once(secondary,'exit'))[0],0,errors);
+ await waitFile(receipt,s=>JSON.parse(s).status==='HELD');assert.equal(primary.exitCode,null);
+ const exit=launch('--mcpgo-exit-update='+key);assert.equal((await once(exit,'exit'))[0],0,errors);
+ assert.equal((await exited)[0],0,errors);assert.equal(JSON.parse(fs.readFileSync(receipt,'utf8')).status,'EXIT_REQUESTED');assert.equal(fs.readFileSync(path.join(profile,'window-count'),'utf8'),'0');
+ const orphan=launch('--mcpgo-prepare-update='+id());assert.equal((await once(orphan,'exit'))[0],2,errors);
+});
+test('owner-local mailbox binds requests to the running controller, claims once and rejects stale commands',async t=>{
+ const {startUpdateMailbox,submitUpdateRequest}=require('../app/update-mailbox.cjs');
+ const f=fixture(t),calls=[],key=id();
+ const mailbox=startUpdateMailbox({profile:f.profile,handle:async r=>{calls.push(r.phase);return f.controller.handle(r)},now:()=>f.clock.now,intervalMs:20});
+ t.after(()=>mailbox.close());
+ assert.throws(()=>startUpdateMailbox({profile:f.profile,handle:()=>{}}),/CONTROLLER_EXISTS/);
+ submitUpdateRequest(f.profile,request(key),{now:()=>f.clock.now});
+ await mailbox.poll();assert.equal(f.read(key).status,'HELD');assert.deepEqual(calls,['prepare']);
+ assert.throws(()=>submitUpdateRequest(f.profile,request(key),{now:()=>f.clock.now}),/ALREADY_CLAIMED/);
+ submitUpdateRequest(f.profile,request(key,'exit'),{now:()=>f.clock.now});await mailbox.poll();assert.equal(f.read(key).status,'EXIT_REQUESTED');assert.deepEqual(calls,['prepare','exit']);
+ mailbox.close();assert.throws(()=>submitUpdateRequest(f.profile,request(id()),{now:()=>f.clock.now}),/CONTROLLER_UNAVAILABLE/);
+});
+test('mailbox ignores expired and wrong-controller requests without side effects',async t=>{
+ const {startUpdateMailbox,submitUpdateRequest}=require('../app/update-mailbox.cjs');
+ const f=fixture(t),calls=[];const m=startUpdateMailbox({profile:f.profile,handle:r=>calls.push(r),now:()=>f.clock.now,intervalMs:10000});t.after(()=>m.close());
+ const a=id();submitUpdateRequest(f.profile,request(a),{now:()=>f.clock.now});f.clock.now+=20000;await m.poll();assert.equal(calls.length,0);
+ const b=id();submitUpdateRequest(f.profile,request(b),{now:()=>f.clock.now});
+ const file=path.join(f.profile,'UpgradeHandoff','Inbox',b+'.prepare.json');const raw=JSON.parse(fs.readFileSync(file,'utf8'));raw.controller=id();fs.writeFileSync(file,JSON.stringify(raw));
+ await m.poll();assert.equal(calls.length,0);
+});

@@ -45,6 +45,8 @@ function assessUpgradeSafety({stateFile,live,healthEvidence,now=Date.now()}={}){
  }
  for(const t of disk.tasks){
   const cur=liveById.get(t.id);
+  if(t.smart_v2_pending_action||cur?.smart_v2_pending_action||cur?.manual_once||cur?.next_at)
+   return result('BLOCKED','AUTOSEND_ACTION_UNRESOLVED','NEED_OWNER');
   if(!cur||cur.status!==t.status||cur.enabled!==t.enabled||
      cur.delivery_count!==t.delivery_count||
      cur.verification||cur.active_slot_id)

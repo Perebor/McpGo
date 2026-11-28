@@ -27,10 +27,22 @@ function importInstallerEvents(){
 const {SettingsStore}=require('./settings.cjs');
 const {BrowserServiceClient}=require('./browser-service.cjs');
 const {checkUpdates,safeReleaseUrl,verifyInstaller}=require('./updates.cjs');
-const {assessUpgradeSafety}=require('./upgrade-safety.cjs');
+const {assessUpgradeSafety,snapshotSensitiveState}=require('./upgrade-safety.cjs');
+const {parseHandoffArgs,createUpdateHandoff,measurementQuiescence}=require('./update-handoff.cjs');
+const {startUpdateMailbox,submitUpdateRequest}=require('./update-mailbox.cjs');
+const crypto=require('node:crypto');
 const {version:appVersion}=require('../package.json');
 if(process.platform!=='win32')throw Error('Windows only');
 app.setAppUserModelId('ru.mcpgo.desktop');
+let nativeRequest;
+try{nativeRequest=parseHandoffArgs(process.argv.slice(app.isPackaged?1:2))}
+catch{app.quit();process.exit(2)}
+if(nativeRequest){
+ // A native command only publishes to the current packaged controller.
+ // Exit 0 means QUEUED, never HELD or installed.
+ try{if(!app.isPackaged)throw Error('PACKAGED_CONTROLLER_REQUIRED');submitUpdateRequest(app.getPath('userData'),nativeRequest);app.quit();process.exit(0)}
+ catch{app.quit();process.exit(2)}
+}
 if(!app.requestSingleInstanceLock()){app.quit();process.exit(0)}
 let window,tray,runtime,quitting=false,stopPending=false,stopComplete=false;
 const settings=new SettingsStore({userData:()=>app.getPath('userData'),safeStorage});
@@ -81,7 +93,7 @@ ipcMain.handle('mcpgo:recover-tunnel',async(_event,name)=>{
 let settingsSaveTail=Promise.resolve();
 ipcMain.handle('mcpgo:save',(_event,value)=>{
  const action=settingsSaveTail.then(async()=>{
-
+ if(quitting)throw Error('CONTROLLER_EXIT_PENDING');
  register(value);diag('windows.settings.save.requested',{keys:Object.keys(value||{})});
  const rawToken=value?.playwrightExtension?.token;
  if(typeof rawToken==='string'&&rawToken.trim()){
@@ -96,16 +108,18 @@ ipcMain.handle('mcpgo:save',(_event,value)=>{
  settingsSaveTail=action.catch(()=>{});
  return action;
 });
-ipcMain.handle('mcpgo:restart',async()=>{await settingsSaveTail;diag('windows.runtime.restart.requested');await runtime.restart();publish();return publicStatus()});
+ipcMain.handle('mcpgo:restart',()=>{const run=settingsSaveTail.then(async()=>{if(quitting)throw Error('CONTROLLER_EXIT_PENDING');diag('windows.runtime.restart.requested');await runtime.restart();publish();return publicStatus()});settingsSaveTail=run.catch(()=>{});return run});
 async function upgradeReadiness(){
  const userData=app.getPath('userData');
- let live=null;
- try{live=await localRequest('autosend','/api/status',undefined,userData)}
+ let live=null,healthEvidence=null;
+ try{[live,healthEvidence]=await Promise.all([localRequest('autosend','/api/status',undefined,userData),runtime?.upgradeHealthEvidence()])}
  catch(e){diag('windows.update.preflight.api_unavailable',{code:e.code||e.name})}
+ if(quitting)return {status:'BLOCKED',reason:'CONTROLLER_EXIT_PENDING',canInstall:false};
  const result=assessUpgradeSafety({
   stateFile:path.join(userData,'AutoSend','tasks.json'),
-  live,healthEvidence:runtime?.healthEvidence,now:Date.now()
+  live,healthEvidence,now:Date.now()
  });
+ if(result.status==='READY_FOR_BACKUP'&&!measurementQuiescence(userData))return {status:'BLOCKED',reason:'MEASUREMENT_NOT_QUIESCENT',nextSafeAction:'WAIT_FOR_IDLE',canInstall:false};
  diag('windows.update.preflight.readonly',{status:result.status,reason:result.reason});
  return result;
 }
@@ -237,12 +251,27 @@ ipcMain.handle('mcpgo:browser-update',(_event,browser)=>{
  if(!Object.hasOwn(urls,browser))throw Error('INVALID_BROWSER');
  return shell.openExternal(urls[browser]);
 });
-app.on('second-instance',openWindow);
+let nativeHandoff,nativeMailbox;
+function handleNativeUpdate(request,expiresAt){
+ const action=settingsSaveTail.then(async()=>{
+  if(quitting||!runtime||Date.now()>=expiresAt)return;
+  if(!nativeHandoff)nativeHandoff=createUpdateHandoff({
+   profile:app.getPath('userData'),preflight:upgradeReadiness,
+   fingerprint:()=>crypto.createHash('sha256').update(JSON.stringify(snapshotSensitiveState(app.getPath('userData')))).digest('hex'),
+   hold:()=>runtime.prepareBrowserUpdate(),confirmHeld:()=>runtime.confirmBrowserUpdate(),
+   requestQuit:()=>{quitting=true;app.quit()}
+  });
+  const result=await nativeHandoff.handle(request);
+  diag('windows.update.native_handoff',{status:result.status,reason:result.reason});
+ });
+ settingsSaveTail=action.catch(()=>{});return action;
+}
+app.on('second-instance',()=>{if(!quitting)openWindow()});
 app.on('window-all-closed',()=>{}); // Closing the window keeps the tray agent alive.
 app.on('before-quit',event=>{
  if(stopComplete)return;
  event.preventDefault();if(stopPending)return;
- stopPending=true;quitting=true;diag('windows.app.beforeQuit');
+ stopPending=true;quitting=true;nativeMailbox?.close();diag('windows.app.beforeQuit');
  Promise.resolve(settingsSaveTail).then(()=>runtime?.stop(new Set(),{preserveForUpdate:true}))
   .then(ok=>{if(ok===false)diag('windows.runtime.browser_host.stop_unknown')})
   .catch(()=>diag('windows.runtime.browser_host.stop_unknown'))
@@ -262,9 +291,13 @@ app.whenReady().then(async()=>{
  tray=new Tray(nativeImage.createFromPath(iconPath()).resize({width:16,height:16}));
  tray.setContextMenu(Menu.buildFromTemplate([
  {label:'Открыть McpGo',click:openWindow},
- {label:'Перезапустить',click:async()=>{await settingsSaveTail;await runtime.restart()}},
+ {label:'Перезапустить',click:()=>{const run=settingsSaveTail.then(async()=>{if(!quitting)await runtime.restart()});settingsSaveTail=run.catch(()=>{})}},
  {type:'separator'},{label:'Выход',click:()=>{quitting=true;app.quit()}}
  ]));
  tray.on('double-click',openWindow);
  diag('windows.runtime.start.requested');await runtime.start();publish();diag('windows.runtime.start.complete',{state:runtime.state()});
+ if(app.isPackaged&&!quitting){
+  try{nativeMailbox=startUpdateMailbox({profile:app.getPath('userData'),handle:handleNativeUpdate});}
+  catch{diag('windows.update.native_mailbox.blocked',{reason:'CONTROLLER_MARKER_UNAVAILABLE'})}
+ }
 }).catch(e=>{diag('windows.app.startup.failure',{errorType:e?.name,error:e?.message,stack:e?.stack});console.error('Startup error:',e.message);app.quit()});

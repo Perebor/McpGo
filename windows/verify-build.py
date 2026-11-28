@@ -47,6 +47,9 @@ def verify_onboarding_asar(archive:pathlib.Path)->None:
         html=read_entry("app/index.html").decode("utf8")
         if sorted(re.findall(r'data-wizard-page="([0-6])"',html))!=list("0123456"):
             raise RuntimeError("Seven-step wizard missing from packaged app")
+        for name in ("main.cjs","runtime.cjs","update-handoff.cjs","update-mailbox.cjs"):
+            if read_entry("app/"+name)!=(ROOT/"windows/app"/name).read_bytes():
+                raise RuntimeError("Packaged update controller mismatch: "+name)
         if not read_entry("app/wizard-doctor.cjs"):
             raise RuntimeError("Windows onboarding diagnostics missing")
     print("Verified packaged seven-step wizard and original onboarding images")
