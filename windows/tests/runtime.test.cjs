@@ -230,3 +230,40 @@ test('MCP-03 startup with an unproved managed backend blocks AutoSend before any
  await agent.start();assert.equal(launched.includes('autosend'),false);assert.equal(agent.state().autosend,'blocked: BROWSER_HOST_REQUIRED');
  assert.equal(await agent.stop(),true);
 });
+// MCP-06: failure to renew is not evidence that the owned host has died.
+function leaseFixture(t,attach){
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'mcpgo-lease-retry-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const generation='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+ const proof={state:'READY',pid:98765,hostPid:98764,generation,leaseUntil:Date.now()+120000};
+ const calls=[];
+ const client={ensure:async()=>proof,attach:async g=>{calls.push(g);return attach(g,proof,calls.length)},stopAndWait:async()=>true};
+ const agent=new Runtime({resourceRoot:root,userData:root,nodeExecutable:process.execPath,credentials:async()=>null,browserServiceFactory:()=>client});
+ agent.running=true;
+ agent.plan=async()=>({file:process.execPath,args:['cli.js','--host','127.0.0.1','--port','8932'],cwd:root,env:{PLAYWRIGHT_MCP_EXTENSION_TOKEN:'fixture-token-123456',PLAYWRIGHT_MCP_SESSION_NAME:'MCPGO AutoSend'}});
+ return {agent,proof,calls,async start(){await agent.launch('autosendBrowser');return agent.entries.get('autosendBrowser')}};
+}
+test('MCP-06 transient renewal failure retries the same authenticated generation and recovers',async t=>{
+ const f=leaseFixture(t,async(g,proof,n)=>{if(n===1)throw Error('HOST_UNKNOWN');return {...proof,leaseUntil:Date.now()+120000}});
+ const r=await f.start();r.renewAt=0;await f.agent.renewManagedBrowser();
+ assert.notEqual(r.state,'running');assert.equal(r.child,null);assert.ok(r.renewAt>Date.now());
+ await f.agent.renewManagedBrowser();assert.equal(f.calls.length,1,'no tight retry');
+ r.renewAt=0;await f.agent.renewManagedBrowser();assert.equal(r.state,'running');assert.equal(r.child.pid,f.proof.pid);assert.deepEqual(f.calls,[f.proof.generation,f.proof.generation]);
+ await f.agent.stop();
+});
+test('MCP-06 renewal refuses changed identity and never retries permanent authentication error',async t=>{
+ for(const kind of ['auth','pid','generation','expired']){
+  const f=leaseFixture(t,async(g,proof)=>{if(kind==='auth')throw Error('HOST_AUTH');return {...proof,...(kind==='pid'?{pid:99999}:kind==='generation'?{generation:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'}:{leaseUntil:Date.now()-1})}});
+  const r=await f.start();r.renewAt=0;await f.agent.renewManagedBrowser();assert.notEqual(r.state,'running',kind);assert.equal(r.child,null,kind);
+  r.renewAt=0;await f.agent.renewManagedBrowser();assert.equal(f.calls.length,1,kind);await f.agent.stop();
+ }
+});
+test('MCP-06 transient renewal retries are bounded and do not spawn a new host',async t=>{
+ const f=leaseFixture(t,async()=>{throw Error('HOST_UNKNOWN')});const r=await f.start();
+ for(let i=0;i<8;i++){r.renewAt=0;await f.agent.renewManagedBrowser()}
+ assert.equal(f.calls.length,4,'initial renewal plus at most three retries');assert.notEqual(r.state,'running');assert.equal(r.child,null);await f.agent.stop();
+});
+test('MCP-06 expired last proven lease must not initiate a new renewal',async t=>{
+ const f=leaseFixture(t,async(g,p)=>p);const r=await f.start();r.hostLeaseUntil=Date.now()-1;r.renewAt=0;
+ await f.agent.renewManagedBrowser();assert.equal(f.calls.length,0);assert.notEqual(r.state,'running');assert.equal(r.child,null);await f.agent.stop();
+});

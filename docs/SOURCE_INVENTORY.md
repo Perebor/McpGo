@@ -253,7 +253,7 @@
 | `windows/app/preload.cjs` | 34 | `4fcf1713f29fe030` |
 | `windows/app/project-view.js` | 106 | `8e1c3afca331ccc9` |
 | `windows/app/renderer.js` | 891 | `e16f9f11fe9f8f8d` |
-| `windows/app/runtime.cjs` | 662 | `13648b61dffdebb8` |
+| `windows/app/runtime.cjs` | 688 | `ca2306655abce0a2` |
 | `windows/app/settings.cjs` | 129 | `b3872286f24021ff` |
 | `windows/app/skills.cjs` | 21 | `92cadd2cdc79f687` |
 | `windows/app/style.css` | 205 | `910cb9973fc6d627` |
@@ -269,7 +269,7 @@
 | `windows/tests/autosend-hotfix-regression.test.cjs` | 75 | `e88b019755fa8d78` |
 | `windows/tests/browser-agent-parity.test.cjs` | 43 | `70fa9359ce43c8fa` |
 | `windows/tests/browser-compat.test.cjs` | 23 | `1b55c2f4f5cb86b0` |
-| `windows/tests/browser-service-continuity.test.cjs` | 96 | `55b0695aed3c1289` |
+| `windows/tests/browser-service-continuity.test.cjs` | 114 | `7ce641d1191f3516` |
 | `windows/tests/diagnostics.test.cjs` | 41 | `067b0b874c1ae6cc` |
 | `windows/tests/fixtures/mcp13-mock-preload.js` | 59 | `ce048bba9c92ae0e` |
 | `windows/tests/fixtures/mcp13-ui-server.cjs` | 31 | `39b61ff53f6a056c` |
@@ -298,7 +298,7 @@
 | `windows/tests/onboarding-ui.test.cjs` | 77 | `3ef17920e476bfb0` |
 | `windows/tests/package.test.cjs` | 84 | `2adedcaf3f3a6a46` |
 | `windows/tests/python-runtime.test.cjs` | 54 | `939bbb842abb750c` |
-| `windows/tests/runtime.test.cjs` | 232 | `2ff9674749ce68c4` |
+| `windows/tests/runtime.test.cjs` | 269 | `0f94ca2896d9938c` |
 | `windows/tests/settings.test.cjs` | 122 | `fd68e57b4b0c2677` |
 | `windows/tests/skills.test.cjs` | 41 | `afb59e0397546192` |
 | `windows/tests/supervisor.test.cjs` | 91 | `23b086a9d6ad48c2` |

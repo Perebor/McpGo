@@ -82,6 +82,24 @@ test('independent host reattaches across controller exit and install replacement
  const {readBrowserGeneration}=await import('../../autosend/browser-generation.mjs');
  const generationFile=path.join(f.profile,'AutoSend','browser-generation.json');
  assert.equal(readBrowserGeneration(generationFile,{requireManaged:true}),after.generation);
+ // Inject a lost renewal response on the controller, while the actual host
+ // and its owned HTTP child remain alive. The same authenticated pipe must
+ // renew the same generation after the normal retry delay.
+ const {Runtime}=require('../app/runtime.cjs');
+ const controllerRuntime=new Runtime({resourceRoot:f.install,userData:f.profile,nodeExecutable:process.execPath,credentials:async()=>null});
+ let attempts=0;
+ const record={state:'running',child:{pid:after.pid,exitCode:null},hostGeneration:after.generation,hostPid:after.hostPid,hostBackendPid:after.pid,hostLeaseUntil:after.leaseUntil,renewAt:0,renewFailures:0,browserService:{attach:async g=>{attempts++;const result=await client.attach(g);if(attempts===1)throw Error('HOST_UNKNOWN');return result;}}};
+ controllerRuntime.running=true;controllerRuntime.entries.set('autosendBrowser',record);
+ await controllerRuntime.renewManagedBrowser();
+ assert.equal(record.state,'error: HOST_LEASE_RETRY');assert.equal(record.child,null);
+ assert.equal((await readBackend()).pid,before.pid);
+ await controllerRuntime.renewManagedBrowser();assert.equal(attempts,1);
+ await delay(Math.max(0,record.renewAt-Date.now())+50);
+ await controllerRuntime.renewManagedBrowser();
+ assert.equal(attempts,2);assert.equal(record.state,'running');assert.equal(record.child.pid,before.pid);
+ const recovered=await client.inspect();assert.equal(recovered.generation,before.generation);assert.equal(recovered.hostPid,before.hostPid);assert.equal((await readBackend()).pid,before.pid);
+ assert.equal(readBrowserGeneration(generationFile,{requireManaged:true}),after.generation);
+ controllerRuntime.running=false;
  assert.equal(await client.stopAndWait(after.generation),true);
  assert.equal(readBrowserGeneration(generationFile,{requireManaged:true}),null);
  await assert.rejects(readBackend());

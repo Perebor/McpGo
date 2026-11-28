@@ -327,7 +327,8 @@ class Runtime {
       const proof=await record.browserService.ensure();
       if(!this.running||this.entries.get('autosendBrowser')!==record)return;
       if(proof?.state!=='READY'||!Number.isSafeInteger(proof.pid)||proof.pid<=0||!Number.isSafeInteger(proof.leaseUntil)||proof.leaseUntil<=Date.now())throw Error('HOST_UNKNOWN');
-      record.hostGeneration=proof.generation;record.planIdentity=servicePlanIdentity(p);
+      record.hostGeneration=proof.generation;record.hostPid=proof.hostPid;record.hostBackendPid=proof.pid;
+      record.hostLeaseUntil=proof.leaseUntil;record.renewFailures=0;record.planIdentity=servicePlanIdentity(p);
       record.child={pid:proof.pid,exitCode:null,killed:false};record.state='running';record.startedAt=Date.now();record.renewAt=Date.now()+20000;
       diag(this.userData,'windows.runtime.browser_host.attached',{pid:proof.pid});
     }catch(e){if(this.entries.get('autosendBrowser')===record){record.child=null;record.state='error: '+(/^HOST_[A-Z_]+$/.test(e.message)?e.message:'HOST_UNKNOWN');}}
@@ -335,17 +336,42 @@ class Runtime {
   }
   async renewManagedBrowser(){
     const record=this.entries.get('autosendBrowser');
-    if(!record?.browserService||record.state!=='running'||record.renewAt>Date.now()||record.holding)return;
+    if(!this.running||!record?.browserService||!['running','error: HOST_LEASE_RETRY'].includes(record.state)||record.holding||record.renewing)return;
     if(this.browserHandoff?.record===record&&this.browserHandoff.leaseUntil-Date.now()>30000)return;
     this.browserHandoff=null;
-    record.renewAt=Date.now()+20000;
+    const live=()=>this.running&&this.entries.get('autosendBrowser')===record;
+    const blocked=(code)=>{
+      record.state='error: '+code;record.child=null;
+      diag(this.userData,'windows.runtime.browser_host.renew_blocked',{code,failures:record.renewFailures||0});this.report();
+    };
+    // Never use an expired proof to attach or provision a replacement host.
+    if(!Number.isSafeInteger(record.hostLeaseUntil)||record.hostLeaseUntil<=Date.now()){
+      blocked('HOST_LEASE_EXPIRED');return;
+    }
+    if(record.renewAt>Date.now())return;
+    record.renewing=true;
     const pending=Promise.resolve().then(()=>record.browserService.attach(record.hostGeneration));
     record.hostControl=pending.catch(()=>{});
     try{
       const r=await pending;
-      if(this.entries.get('autosendBrowser')!==record)return;
-      if(r.state!=='READY'||r.generation!==record.hostGeneration||r.pid!==record.child?.pid)throw Error('HOST_STALE');
-    }catch(e){if(this.entries.get('autosendBrowser')===record){record.state='error: HOST_LEASE_UNKNOWN';record.child=null;this.report();}}
+      if(!live())return;
+      if(r?.state!=='READY'||r.generation!==record.hostGeneration||r.pid!==record.hostBackendPid||r.hostPid!==record.hostPid||
+         !Number.isSafeInteger(r.leaseUntil)||r.leaseUntil<=Date.now()||r.leaseUntil>Date.now()+900000)throw Error('HOST_STALE');
+      const recovered=record.renewFailures>0;
+      record.hostLeaseUntil=r.leaseUntil;record.renewFailures=0;record.renewAt=Date.now()+20000;
+      record.child={pid:r.pid,exitCode:null,killed:false};record.state='running';
+      if(recovered){diag(this.userData,'windows.runtime.browser_host.renew_recovered',{pid:r.pid});this.report();}
+    }catch(e){
+      if(!live())return;
+      const code=typeof e?.message==='string'&&/^HOST_[A-Z_]{1,60}$/.test(e.message)?e.message:'HOST_UNKNOWN_ERROR';
+      record.renewFailures=(record.renewFailures||0)+1;
+      const retryable=['HOST_UNKNOWN','HOST_ABSENT','HOST_LISTENER_UNKNOWN'].includes(code);
+      if(retryable&&record.renewFailures<=3&&record.hostLeaseUntil>Date.now()+5000){
+        record.state='error: HOST_LEASE_RETRY';record.child=null;
+        record.renewAt=Date.now()+5000*record.renewFailures;
+        diag(this.userData,'windows.runtime.browser_host.renew_retry',{code,failures:record.renewFailures,nextAt:record.renewAt});this.report();
+      }else blocked(retryable?'HOST_LEASE_UNKNOWN':code);
+    }finally{record.renewing=false;}
   }
   async prepareBrowserUpdate(){
     const record=this.entries.get('autosendBrowser');
@@ -359,7 +385,7 @@ class Runtime {
       record.hostControl=pending.catch(()=>{});
       const result=await pending;
       if(!this.running||this.entries.get('autosendBrowser')!==record||result.state!=='READY'||result.generation!==record.hostGeneration||result.pid!==record.child?.pid||!Number.isSafeInteger(result.leaseUntil)||result.leaseUntil<=Date.now())throw Error('HOST_HANDOFF_UNKNOWN');
-      this.browserHandoff={record,leaseUntil:result.leaseUntil};
+      record.hostLeaseUntil=result.leaseUntil;this.browserHandoff={record,leaseUntil:result.leaseUntil};
       return {status:'HELD',leaseUntil:result.leaseUntil};
     }finally{record.holding=false;}
   }
