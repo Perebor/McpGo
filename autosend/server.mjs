@@ -20,8 +20,9 @@ import {assessWorkReadiness,commitWorkReadiness,workEfficiency,shouldRetryExtern
 import {KNOWN_WORK_POLICIES,inspectWorkResult,commitObservedWorkResult} from './work-result.mjs';
 import {verifyGitHubWork} from './github-work-adapter.mjs';
 import {GitHubCIObserver} from './github-ci-evidence.mjs';
-import {TabApproval,mayAutoObserve,mayAutoDispatch} from './tab-approval.mjs';
-import {BrowserGenerationGuard} from './browser-generation.mjs';
+import {TabApproval,mayAutoObserve,mayAutoDispatch,createNextTaskBinding,canRevalidateNextTaskBinding,revalidateNextTaskBinding} from './tab-approval.mjs';
+import {BrowserGenerationGuard,readBrowserGeneration} from './browser-generation.mjs';
+import {sameChatGPTConversation} from '../playwright/chatgpt-url.mjs';
 import {PersistentTabRecovery,loadTabConsent,allowedTarget} from './persistent-tabs.mjs';
 import {autosendMcp} from './browser-client.mjs';
 import {inspectExtensionConnection} from './extension-diagnostic.mjs';
@@ -143,6 +144,7 @@ async function previewTask(id){
  invalidateForBrowserGeneration();
  if(workerBusy)return {ready:false,reason:'Браузер занят текущей операцией.',sendBlocked:true};
  const t=find(id);
+ const generation=readBrowserGeneration(),revision=t.schedule_revision;
  workerBusy=true;
  try{
   let health;
@@ -151,10 +153,37 @@ async function previewTask(id){
     reason:'Выделенный Playwright backend недоступен: '+String(e.message||e).slice(0,120),sendBlocked:true};}
   if(!health.connected){approvedTabs.update(t.id,false);browserOnline=approvedTabs.size>0;return {ready:false,chatFound:false,reason:health.reason,sendBlocked:true};}
   const result=await checkPreview(t,observeExistingChat);
-  approvedTabs.update(t.id,result.chatFound===true);
+  invalidateForBrowserGeneration();
+  if(readBrowserGeneration()!==generation||!db.tasks.includes(t)||revision!==t.schedule_revision)
+   return {ready:false,chatFound:false,code:'PREVIEW_STALE',reason:'Browser or task changed during preview',sendBlocked:true};
+  approvedTabs.update(t.id,result.chatFound===true&&result.code!=='WRONG_CONVERSATION');
+  if(t.next_task_mode===true){
+   const binding=createNextTaskBinding(t,generation,result);
+   if(binding){t.next_task_binding=binding;persist();}
+   else if(t.next_task_binding&&(result.chatFound!==true||result.code==='WRONG_CONVERSATION')){delete t.next_task_binding;persist();}
+  }
   browserOnline=approvedTabs.size>0;
   if(result.chatFound===true)browserLastSeen=now();
   return {...result,checkedAt:now()};
+ }finally{workerBusy=false;}
+}
+let lastNextTaskRecoveryCheck=0;
+async function recoverNextTaskBinding(){
+ if(workerBusy||!backendOnline||Date.now()-lastNextTaskRecoveryCheck<60000)return false;
+ invalidateForBrowserGeneration();
+ const gen=readBrowserGeneration();
+ const unique=t=>!db.tasks.some(other=>other.id!==t.id&&sameChatGPTConversation(other.url,t.url));
+ const candidates=db.tasks.filter(t=>!approvedTabs.has(t.id)&&canRevalidateNextTaskBinding(t,gen)&&unique(t));
+ if(candidates.length!==1)return false;
+ const t=candidates[0];
+ lastNextTaskRecoveryCheck=Date.now();workerBusy=true;
+ try{
+  // Only inspect an already owned exact tab. Never provision or move tabs.
+  const proof=await revalidateNextTaskBinding(t,{readGeneration:readBrowserGeneration,
+   verify:task=>checkPreview(task,observeExistingChat)});
+  invalidateForBrowserGeneration();
+  if(!proof||!backendOnline||!db.tasks.includes(t)||!unique(t)||!canRevalidateNextTaskBinding(t,readBrowserGeneration()))return false;
+  approvedTabs.update(t.id,true);browserOnline=approvedTabs.size>0;browserLastSeen=now();return true;
  }finally{workerBusy=false;}
 }
 async function recoverApprovedTabs(){
@@ -792,6 +821,7 @@ async function schedulerTick(){
   await reconcilePending();
   // Exact owner-approved tabs only. No Send, never resumes paused tasks.
   await recoverApprovedTabs();
+  await recoverNextTaskBinding();
   await runScheduled();
   if(Date.now()-lastContinuationCheck>=15000){
    lastContinuationCheck=Date.now();

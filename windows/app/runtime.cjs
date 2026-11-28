@@ -107,6 +107,13 @@ function killOwnedTree(pid) {
     spawnSync('taskkill.exe',['/PID',String(pid),'/T','/F'],{windowsHide:true,timeout:5000,stdio:'ignore'});
   else {try{process.kill(-pid,'SIGTERM')}catch{}}
 }
+// In-memory only. Includes the actual selected browser profile, executable,
+// flags and credential; never expose or persist the digest or its inputs.
+function servicePlanIdentity(plan){
+ if(!plan||typeof plan.file!=='string'||!Array.isArray(plan.args)||!plan.env)return null;
+ const env=Object.entries(plan.env).sort(([a],[b])=>a<b?-1:a>b?1:0);
+ return crypto.createHash('sha256').update(JSON.stringify([plan.file,plan.args,plan.cwd,env])).digest('hex');
+}
 class Runtime {
   constructor({resourceRoot,userData,nodeExecutable,credentials,onChange=()=>{},browser='chrome',portProbe=listening}) {
     this.paths=runtimePaths(resourceRoot,userData);
@@ -345,6 +352,7 @@ class Runtime {
       const child=spawn(p.file,p.args,{cwd:p.cwd,env:p.env,windowsHide:true,detached:true,
         stdio:['ignore','pipe','pipe']});
       record.child=child;
+      if(name==='autosendBrowser')record.planIdentity=servicePlanIdentity(p);
       // Decode complete UTF-8 lines before redaction: credential strings may
       // span operating-system stream chunks. Persist every complete line now,
       // not only when a long-running service eventually exits.
@@ -547,20 +555,40 @@ class Runtime {
     };
     await pump();
   }
-  restart(){
-    this.stop();
+  async restart({preserveAutoSend=false}={}){
+    const generation=this.generation;
+    const keep=new Set();
+    // Settings changes may restart unrelated services. Preserve the existing
+    // owned AutoSend pair only if its actual browser launch plan is unchanged.
+    // Full quit, explicit restart, changed/unknown credentials or browser plan
+    // still follow the existing stop/start path. This is not process adoption.
+    if(preserveAutoSend&&this.running){
+      const browser=this.entries.get('autosendBrowser'),scheduler=this.entries.get('autosend');
+      const alive=r=>r?.state==='running'&&r.child?.exitCode===null&&!r.child.killed&&!r.timer;
+      if(alive(browser)&&alive(scheduler)&&browser.planIdentity){
+        let identity=null;
+        try{identity=servicePlanIdentity(await this.plan('autosendBrowser'))}catch{}
+        if(!this.running||generation!==this.generation)return;
+        if(identity&&identity===browser.planIdentity&&this.entries.get('autosendBrowser')===browser&&
+           this.entries.get('autosend')===scheduler&&alive(browser)&&alive(scheduler)){
+          keep.add('autosendBrowser');keep.add('autosend');
+        }
+      }
+    }
+    this.stop(keep);
     return this.start();
   }
-  stop(){
+  stop(keep=new Set()){
     diag(this.userData,'windows.runtime.stop');
     this.running=false;
     this.generation=(this.generation||0)+1;
     if(this.healthTimer)clearTimeout(this.healthTimer);
-    for(const item of this.entries.values()){
+    for(const [name,item] of this.entries){
+      if(keep.has(name))continue;
       if(item.timer)clearTimeout(item.timer);
       if(item.child&&item.child.exitCode===null)killOwnedTree(item.child.pid);
+      this.entries.delete(name);
     }
-    this.entries.clear();
     this.healthEvidence=null;
     this.browserVerificationFailure=null;
     this.recoveryBudget={};
@@ -571,4 +599,4 @@ class Runtime {
     this.report();
   }
 }
-module.exports={mcpReady,tunnelReady,extensionProfile,Runtime,assertTunnelId,clientArgs,terminalEndpoint,runtimePaths,listening,killOwnedTree,CORE_SERVICES,writeBrowserGeneration};
+module.exports={mcpReady,tunnelReady,extensionProfile,Runtime,assertTunnelId,clientArgs,terminalEndpoint,runtimePaths,listening,killOwnedTree,CORE_SERVICES,writeBrowserGeneration,servicePlanIdentity};

@@ -90,7 +90,7 @@ ipcMain.handle('mcpgo:save',(_event,value)=>{
  }
  const v=await settings.save(value);
  app.setLoginItemSettings({openAtLogin:v.autoStart});
- runtime.browser=v.browser;await runtime.restart();publish();diag('windows.settings.save.success');return publicStatus();
+ runtime.browser=v.browser;await runtime.restart({preserveAutoSend:true});publish();diag('windows.settings.save.success');return publicStatus();
  });
  settingsSaveTail=action.catch(()=>{});
  return action;

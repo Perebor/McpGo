@@ -155,3 +155,40 @@ test('Windows readiness drops on Chrome disconnect without a PID change',t=>{
  assert.equal(agent.connectionState().browser.state,'unknown');
  assert.equal(agent.readinessState().chrome,null);
 });
+
+// No real Chrome or user tasks: exercise the lifecycle with owned fake children.
+test('settings-only restart retains the unchanged AutoSend service pair and browser generation',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'mcpgo-preserve-session-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const agent=new Runtime({resourceRoot:root,userData:root,nodeExecutable:process.execPath,credentials:async()=>null});
+ const plan={file:'node.exe',args:['cli.js','--extension'],cwd:root,env:{PLAYWRIGHT_MCP_EXTENSION_TOKEN:'fixture-token',PLAYWRIGHT_MCP_SESSION_NAME:'MCPGO AutoSend'}};
+ const browser={state:'running',child:{pid:0,exitCode:null,killed:false},timer:null,planIdentity:require('../app/runtime.cjs').servicePlanIdentity?.(plan)};
+ const scheduler={state:'running',child:{pid:0,exitCode:null,killed:false},timer:null};
+ agent.entries.set('autosendBrowser',browser);agent.entries.set('autosend',scheduler);
+ agent.entries.set('terminal',{state:'running',child:{pid:0,exitCode:null}});
+ agent.running=true;
+ agent.plan=async name=>{assert.equal(name,'autosendBrowser');return plan};
+ agent.start=async()=>{agent.running=true};
+ const generation=require('../app/runtime.cjs').writeBrowserGeneration(root,12345);
+ await agent.restart({preserveAutoSend:true});
+ assert.equal(agent.entries.get('autosendBrowser'),browser);
+ assert.equal(agent.entries.get('autosend'),scheduler);
+ assert.equal(agent.entries.has('terminal'),false);
+ assert.equal(JSON.parse(fs.readFileSync(path.join(root,'AutoSend','browser-generation.json'))).generation,generation);
+});
+test('changed browser plan, unavailable scheduler, or ordinary full stop never retain the service pair',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'mcpgo-restart-boundary-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const {servicePlanIdentity}=require('../app/runtime.cjs');
+ const old={file:'node.exe',args:['cli.js','--browser','chrome'],cwd:root,env:{PLAYWRIGHT_MCP_EXTENSION_TOKEN:'fixture-old'}};
+ for(const kind of ['changed','unavailable','full']){
+  const agent=new Runtime({resourceRoot:root,userData:root,nodeExecutable:process.execPath,credentials:async()=>null});
+  agent.running=true;agent.start=async()=>{};
+  agent.plan=async()=>kind==='changed'?{...old,env:{PLAYWRIGHT_MCP_EXTENSION_TOKEN:'fixture-new'}}:old;
+  agent.entries.set('autosendBrowser',{state:'running',child:{pid:0,exitCode:null},planIdentity:servicePlanIdentity?.(old)});
+  agent.entries.set('autosend',{state:'running',child:kind==='unavailable'?null:{pid:0,exitCode:null}});
+  await agent.restart({preserveAutoSend:kind!=='full'});
+  assert.equal(agent.entries.has('autosendBrowser'),false,kind);
+  assert.equal(agent.entries.has('autosend'),false,kind);
+ }
+});
