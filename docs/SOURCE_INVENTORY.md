@@ -131,7 +131,7 @@
 | `autosend/chat-state.mjs` | 115 | `5ebff06a80cad2c4` |
 | `autosend/conversation-fsm.mjs` | 87 | `d5fda61b6cf3d7fb` |
 | `autosend/core.mjs` | 316 | `e794954bbdeb9243` |
-| `autosend/delivery.mjs` | 591 | `abf1b953158c873e` |
+| `autosend/delivery.mjs` | 605 | `d659355beb411e88` |
 | `autosend/extension-diagnostic.mjs` | 18 | `02bb6b18401b7f62` |
 | `autosend/force-remove.mjs` | 60 | `634160d46589fcb8` |
 | `autosend/github-ci-evidence.mjs` | 137 | `d48f96bd93609337` |
@@ -169,7 +169,7 @@
 | `autosend/tests/mcp03-recovery.test.mjs` | 89 | `cd1cf43fe20749eb` |
 | `autosend/tests/model-use-ledger.test.mjs` | 96 | `93af96468d863f3c` |
 | `autosend/tests/mutation-guard.test.mjs` | 62 | `01f940841ac5132f` |
-| `autosend/tests/next-task.test.mjs` | 101 | `d3c899471ebc60f5` |
+| `autosend/tests/next-task.test.mjs` | 115 | `0deb58139a4c357b` |
 | `autosend/tests/no-tab-creation.test.mjs` | 18 | `96c1c6773034c1f4` |
 | `autosend/tests/preview-check.test.mjs` | 71 | `9303b2d1fe909246` |
 | `autosend/tests/reconciliation.test.mjs` | 245 | `b57ff6f7eb74987d` |

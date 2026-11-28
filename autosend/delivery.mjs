@@ -352,6 +352,21 @@ export function classifyPreflightError(error){
   message:'Проверка состояния страницы прервана; Send не нажимался'};
 }
 // Owner-enabled continuation only; the assistant text is data, never a local command.
+// Diagnostic-only classification: never grants eligibility or exposes chat text.
+function nextTaskWaitEvidence(page,task){
+ const result=(code,error)=>({status:'deferred',reason:'next_task_wait',error,evidence:safeEvidence({code,clickCommitted:false})});
+ if(!page||page.latestAssistantAfterUser!==true)return result('NEXT_TASK_REPLY_NOT_IDENTIFIED','Не подтверждён последний ответ ассистента; Send не нажимался');
+ if(page.stop||page.busyText||page.connectionInterrupted||page.continuationAvailable||!generationIdle(page))return result('NEXT_TASK_REPLY_NOT_COMPLETE','Ответ ещё не завершён; Send не нажимался');
+ const id=/^[a-zA-Z0-9_-]{1,160}$/;
+ if(!id.test(page.latestAssistantId||'')||!id.test(page.lastUserId||''))return result('NEXT_TASK_ID_MISSING','Не подтверждены идентификаторы сообщений; Send не нажимался');
+ const lines=String(page.latestAssistantTail||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+ const matches=lines.filter(x=>/^(?:\*\*)?Следующая задача\s*:/iu.test(x));
+ if(matches.length!==1||matches[0]!==lines.at(-1))return result('NEXT_TASK_MARKER_MISSING','Нет единственной финальной строки «Следующая задача:»; Send не нажимался');
+ const next=matches[0].replace(/^(?:\*\*)?Следующая задача\s*:\s*(?:\*\*)?\s*/iu,'').trim();
+ if(/^(?:NEED_OWNER|ожидать разрешения)(?:\s|[.:;]|$)/iu.test(next))return result('NEXT_TASK_OWNER_REQUIRED','Требуется действие владельца (NEED_OWNER); Send не нажимался');
+ if(/^(?:BLOCKED|нет(?: задач)?)(?:\s|[.:;]|$)/iu.test(next))return result('NEXT_TASK_BLOCKED','Следующая задача заблокирована или отсутствует; Send не нажимался');
+ return result('NEXT_TASK_NOT_READY','Нет новой стабильной задачи или она уже обработана; Send не нажимался');
+}
 export function nextTaskCandidate(page,task){
  if(task?.next_task_mode!==true||page?.latestAssistantAfterUser!==true||
     page.stop||page.busyText||page.connectionInterrupted||page.continuationAvailable||
@@ -406,8 +421,7 @@ export async function deliverViaPlaywright(task,aboutToClick=async()=>{},deps={}
    const previous=nextTaskCandidate(steady,task);
    if(!continuation||!previous||continuation.marker!==previous.marker||
       continuation.anchor.tail!==previous.anchor.tail)
-    return {status:'deferred',reason:'next_task_wait',error:'No new stable final next task; no Send',
-      evidence:safeEvidence({code:'NEXT_TASK_NOT_READY',clickCommitted:false})};
+    return nextTaskWaitEvidence(!continuation?page:steady,task);
    task={...task,message:continuation.message};
    if(normalizedMessage(page.editorText)&&normalizedMessage(page.editorText)!==normalizedMessage(task.message))
     return preClickDeferred('EDITOR_TEXT_CHANGED');

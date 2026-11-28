@@ -99,3 +99,17 @@ test('normal interval task still arms immediately, next-task recurring grid rema
  t.active_scheduled_at='2026-11-28T15:05:00.000Z';
  assert.equal(nextAfterRun(t,Date.parse('2026-11-28T15:05:15Z')),'2026-11-28T15:10:00.000Z');
 });
+test('next-task diagnostic distinguishes owner action from malformed task marker and missing identity without Send',async()=>{
+ for(const [text,code,missingId] of [
+  ['Done.\nСледующая задача: NEED_OWNER — confirm Chrome.','NEXT_TASK_OWNER_REQUIRED',false],
+  ['Done.\nСледующая задача: BLOCKED — external dependency.','NEXT_TASK_BLOCKED',false],
+  ['No actionable continuation.','NEXT_TASK_MARKER_MISSING',false],
+  ['Done.\nСледующая задача: Verify MCP-03.','NEXT_TASK_ID_MISSING',true]
+ ]){
+  const chat=fixture(text);if(missingId)chat.assistant.messageId='';
+  let claims=0;
+  const r=await deliverViaPlaywright(newTask(config),async()=>{claims++;throw Error('must not claim')},{client:new SimulatedMcp([chat]),wait:noWait});
+  assert.equal(r.status,'deferred');assert.equal(chat.clicks,0);assert.equal(claims,0);
+  assert.equal(r.evidence?.code,code);
+ }
+});
