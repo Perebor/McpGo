@@ -48,3 +48,16 @@ test('MCP-03: native scheduler checks generation without touching browser backen
  assert.match(source,/invalidateForBrowserGeneration\(/);
  assert.match(source,/function view\(\).*invalidateForBrowserGeneration/s);
 });
+test('managed browser generation requires unexpired lease and owned positive PID',async()=>{
+ const {readBrowserGeneration}=await import('../browser-generation.mjs');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mcpgo-managed-generation-'));
+ try{
+  const file=path.join(dir,'generation.json'),generation='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const now=Date.now();const set=value=>fs.writeFileSync(file,JSON.stringify({version:1,generation,...value}));
+  set({pid:42});assert.equal(readBrowserGeneration(file,{requireManaged:true,now}),null);
+  set({managed:true,pid:42,leaseUntil:now+60000});assert.equal(readBrowserGeneration(file,{requireManaged:true,now}),generation);
+  set({managed:true,pid:42,leaseUntil:now});assert.equal(readBrowserGeneration(file,{requireManaged:true,now}),null);
+  set({managed:true,pid:0,leaseUntil:now+60000});assert.equal(readBrowserGeneration(file,{requireManaged:true,now}),null);
+  set({managed:true,pid:42,leaseUntil:now+86400000});assert.equal(readBrowserGeneration(file,{requireManaged:true,now}),null);
+ }finally{fs.rmSync(dir,{recursive:true,force:true})}
+});

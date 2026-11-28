@@ -37,6 +37,8 @@ function resetExtensionProbe(status=null){
 }
 const approvedTabs=new TabApproval();
 const browserGenerationGuard=new BrowserGenerationGuard();
+const managedBrowserRequired=process.env.MCPHUB_AUTOSEND_REQUIRE_MANAGED_BROWSER==='1';
+const managedBrowserAvailable=()=>!managedBrowserRequired||readBrowserGeneration()!==null;
 function invalidateForBrowserGeneration(){
  const changed=browserGenerationGuard.sync(approvedTabs);
  if(changed){browserOnline=false;resetExtensionProbe();}
@@ -125,6 +127,7 @@ function view(){invalidateForBrowserGeneration();return {ok:true,tasks:visibleTa
  extensionVersion:'Playwright Extension',requiredExtensionVersion:'Playwright Extension',busyTask:db.tasks.find(t=>['checking','sending','verifying'].includes(t.status))?.id||'',serverTime:now()};}
 async function probeExtensionReadOnly(){
  invalidateForBrowserGeneration();
+ if(!managedBrowserAvailable())return {connected:false,reason:'HOST_LEASE_UNKNOWN',sendBlocked:true};
  if(workerBusy)return {connected:false,reason:'AUTOSEND_BUSY',sendBlocked:true};
  if(!backendOnline)return {connected:false,reason:'PLAYWRIGHT_BACKEND_UNAVAILABLE',sendBlocked:true};
  workerBusy=true;
@@ -142,6 +145,7 @@ async function probeExtensionReadOnly(){
 }
 async function previewTask(id){
  invalidateForBrowserGeneration();
+ if(!managedBrowserAvailable())return {ready:false,chatFound:false,code:'HOST_LEASE_UNKNOWN',reason:'Independent browser host is not confirmed',sendBlocked:true};
  if(workerBusy)return {ready:false,reason:'Браузер занят текущей операцией.',sendBlocked:true};
  const t=find(id);
  const generation=readBrowserGeneration(),revision=t.schedule_revision;
@@ -568,6 +572,8 @@ let lastScheduledTaskId=null;
 let currentScheduledTaskId=null;
 async function runScheduled(){
  invalidateForBrowserGeneration();
+ if(!managedBrowserAvailable())return false;
+ const dispatchGeneration=readBrowserGeneration();
  if(workerBusy)return false;
  workerBusy=true;
  try {
@@ -667,6 +673,7 @@ async function runScheduled(){
   if(t.smart_v2_pending_action&&!outboundSentinel)throw Error('Missing Smart V2 outbound sentinel');
   const result=await deliverViaPlaywright({...t,message:outboundText},async baseline=>{
    if(t.force_remove_requested_at)throw Error('AutoSend: владелец отменил задачу до нажатия Send.');
+   if(managedBrowserRequired&&(!managedBrowserAvailable()||readBrowserGeneration()!==dispatchGeneration))throw Error('HOST_LEASE_UNKNOWN');
    // Durable identity of the EXACT outbound prompt before the click.
    if(t.smart_v2_pending_action)t.smart_v2_pending_sentinel=outboundSentinel;
    const receipt=verificationReceipt(baseline);
@@ -818,14 +825,16 @@ async function schedulerTick(){
   expireAmbiguous();
   // One read-only confirmation and one independent scheduled task may run
   // during the same tick. Verifying chat A does NOT starve ready chat B.
-  await reconcilePending();
+  if(managedBrowserAvailable())await reconcilePending();
   // Exact owner-approved tabs only. No Send, never resumes paused tasks.
-  await recoverApprovedTabs();
-  await recoverNextTaskBinding();
+  if(managedBrowserAvailable()){
+   await recoverApprovedTabs();
+   await recoverNextTaskBinding();
+  }
   await runScheduled();
   if(Date.now()-lastContinuationCheck>=15000){
    lastContinuationCheck=Date.now();
-   await monitorContinuations();
+   if(managedBrowserAvailable())await monitorContinuations();
   }
   if(finalizeForcedRemovals(db))persist();
  } finally{schedulerTickRunning=false}

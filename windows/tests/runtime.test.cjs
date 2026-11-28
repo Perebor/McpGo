@@ -192,3 +192,41 @@ test('changed browser plan, unavailable scheduler, or ordinary full stop never r
   assert.equal(agent.entries.has('autosend'),false,kind);
  }
 });
+// A managed host owns its own process. Runtime must never use raw PID kill
+// or rewrite the browser generation when adopting that authenticated host.
+test('MCP-03 Runtime uses authenticated independent browser host and holds it for a confirmed update',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'mcpgo-managed-runtime-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const generation='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+ const calls=[];
+ const proof={state:'READY',pid:98765,hostPid:98764,generation,leaseUntil:Date.now()+120000};
+ const client={ensure:async()=>{calls.push('ensure');return proof},attach:async g=>{assert.equal(g,generation);calls.push('attach');return proof},hold:async g=>{assert.equal(g,generation);calls.push('hold');return {...proof,leaseUntil:Date.now()+900000}},stopAndWait:async g=>{assert.equal(g,generation);calls.push('stop');return true}};
+ const agent=new Runtime({resourceRoot:root,userData:root,nodeExecutable:process.execPath,credentials:async()=>null,portProbe:async()=>true,browserServiceFactory:config=>{assert.equal(config.args[0],'--host');return client}});
+ agent.running=true;
+ agent.plan=async()=>({file:process.execPath,args:['cli.js','--host','127.0.0.1','--port','8932','--extension','--background','--shared-browser-context'],cwd:root,env:{PLAYWRIGHT_MCP_EXTENSION_TOKEN:'fixture-token-123456',PLAYWRIGHT_MCP_SESSION_NAME:'MCPGO AutoSend',PLAYWRIGHT_MCP_SESSION_COLOR:'blue'}});
+ await agent.launch('autosendBrowser');assert.equal(agent.state().autosendBrowser,'running');
+ assert.equal(agent.entries.get('autosendBrowser').child.pid,proof.pid);
+ assert.equal(fs.existsSync(path.join(root,'AutoSend','browser-generation.json')),false);
+ const held=await agent.prepareBrowserUpdate();assert.equal(held.status,'HELD');assert.ok(held.leaseUntil>Date.now());
+ assert.equal(await agent.stop(new Set(),{preserveForUpdate:true}),true);
+ assert.deepEqual(calls,['ensure','hold']);
+ // New GUI/controller may attach the same host; ordinary exit must stop it.
+ agent.running=true;await agent.launch('autosendBrowser');
+ assert.equal(await agent.stop(),true);assert.deepEqual(calls,['ensure','hold','ensure','stop']);
+});
+test('MCP-03 managed host failure does not spawn fallback browser or start scheduler on unproved backend',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'mcpgo-managed-fail-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const agent=new Runtime({resourceRoot:root,userData:root,nodeExecutable:process.execPath,credentials:async()=>null,portProbe:async()=>true,browserServiceFactory:()=>({ensure:async()=>{throw Error('HOST_INCOMPATIBLE')}})});
+ agent.running=true;agent.plan=async()=>({file:process.execPath,args:['cli.js','--host','127.0.0.1','--port','8932'],cwd:root,env:{PLAYWRIGHT_MCP_EXTENSION_TOKEN:'fixture-token-123456',PLAYWRIGHT_MCP_SESSION_NAME:'MCPGO AutoSend'}});
+ await agent.launch('autosendBrowser');assert.match(agent.state().autosendBrowser,/HOST_INCOMPATIBLE/);assert.equal(agent.entries.get('autosendBrowser').child,null);
+ assert.equal(agent.entries.get('autosendBrowser').timer,null);assert.equal(await agent.stop(),true);
+});
+test('MCP-03 startup with an unproved managed backend blocks AutoSend before any launch',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'mcpgo-managed-start-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const agent=new Runtime({resourceRoot:root,userData:root,nodeExecutable:process.execPath,credentials:async()=>null,browserServiceFactory:()=>({})});
+ const launched=[];agent.launch=async name=>{launched.push(name);agent.entries.set(name,{state:'unconfigured',child:null,timer:null})};
+ await agent.start();assert.equal(launched.includes('autosend'),false);assert.equal(agent.state().autosend,'blocked: BROWSER_HOST_REQUIRED');
+ assert.equal(await agent.stop(),true);
+});

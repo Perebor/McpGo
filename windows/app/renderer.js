@@ -852,6 +852,15 @@ upgradePreflightButton.onclick=async()=>{
  }catch(error){target.textContent='Проверка неполная: '+error.message}
  finally{upgradePreflightButton.disabled=false}
 };
+$('prepare-browser-update').onclick=async()=>{
+ const button=$('prepare-browser-update'),target=$('browser-update-handoff-result');button.disabled=true;
+ try{
+  const result=await window.mcpgo.prepareBrowserUpdate();
+  target.textContent=result.status==='HELD'?'Подключение сохранено на срок до 15 минут. Сделайте проверенную резервную копию и установите только совместимое обновление вручную.':
+   'Подключение не подготовлено: поставьте задания на паузу и проверьте готовность к обновлению.';
+ }catch(error){target.textContent='Подключение не подготовлено: '+error.message;}
+ finally{button.disabled=false;}
+};
 $('open-releases').onclick=()=>window.mcpgo.openReleases().catch(e=>message(e.message,true));
 $('check-updates').onclick=async()=>{
  const button=$('check-updates');button.disabled=true;

@@ -48,3 +48,16 @@ test('MCP-07 native bridge exposes only trusted no-argument preflight action',()
  assert.match(main,/assessUpgradeSafety\(/);
  assert.match(preload,/upgradePreflight:\(\)=>ipcRenderer\.invoke\('mcpgo:upgrade-preflight'\)/);
 });
+
+test('MCP-03 update preparation holds only the authenticated host, never runs installer',async()=>{
+ assert.match(html,/id="prepare-browser-update"/);
+ const begin=renderer.indexOf("const updatesStatus=$('updates-status');");
+ const elements=new Map(),calls=[];
+ const context={$:id=>{if(!elements.has(id))elements.set(id,{textContent:'',disabled:false,hidden:false,onclick:null});return elements.get(id)},message:()=>{},window:{mcpgo:{prepareBrowserUpdate:async()=>{calls.push('hold');return {status:'HELD',leaseUntil:Date.now()+900000}},upgradePreflight:async()=>({status:'READY_FOR_BACKUP'}),openReleases:async()=>{},checkUpdates:async()=>({available:false}),verifyUpdate:async()=>({cancelled:true})}}};
+ vm.runInNewContext(renderer.slice(begin),context);
+ await elements.get('prepare-browser-update').onclick();
+ assert.deepEqual(calls,['hold']);assert.match(elements.get('browser-update-handoff-result').textContent,/15|сохранен/i);
+ context.window.mcpgo.prepareBrowserUpdate=async()=>({status:'BLOCKED',reason:'AUTOSEND_NOT_QUIESCENT'});
+ await elements.get('prepare-browser-update').onclick();
+ assert.match(elements.get('browser-update-handoff-result').textContent,/не подготов|пауза|заблок/i);
+});

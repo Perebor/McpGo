@@ -25,13 +25,14 @@ function importInstallerEvents(){
 }
 
 const {SettingsStore}=require('./settings.cjs');
+const {BrowserServiceClient}=require('./browser-service.cjs');
 const {checkUpdates,safeReleaseUrl,verifyInstaller}=require('./updates.cjs');
 const {assessUpgradeSafety}=require('./upgrade-safety.cjs');
 const {version:appVersion}=require('../package.json');
 if(process.platform!=='win32')throw Error('Windows only');
 app.setAppUserModelId('ru.mcpgo.desktop');
 if(!app.requestSingleInstanceLock()){app.quit();process.exit(0)}
-let window,tray,runtime,quitting=false;
+let window,tray,runtime,quitting=false,stopPending=false,stopComplete=false;
 const settings=new SettingsStore({userData:()=>app.getPath('userData'),safeStorage});
 function publicStatus(){return {...settings.public(),status:runtime?.state()||{},readiness:runtime?.readinessState()||{}}}
 function publish(){
@@ -96,7 +97,7 @@ ipcMain.handle('mcpgo:save',(_event,value)=>{
  return action;
 });
 ipcMain.handle('mcpgo:restart',async()=>{await settingsSaveTail;diag('windows.runtime.restart.requested');await runtime.restart();publish();return publicStatus()});
-ipcMain.handle('mcpgo:upgrade-preflight',async()=>{
+async function upgradeReadiness(){
  const userData=app.getPath('userData');
  let live=null;
  try{live=await localRequest('autosend','/api/status',undefined,userData)}
@@ -107,6 +108,16 @@ ipcMain.handle('mcpgo:upgrade-preflight',async()=>{
  });
  diag('windows.update.preflight.readonly',{status:result.status,reason:result.reason});
  return result;
+}
+ipcMain.handle('mcpgo:upgrade-preflight',()=>upgradeReadiness());
+ipcMain.handle('mcpgo:prepare-browser-update',()=>{
+ const action=settingsSaveTail.then(async()=>{
+  if(quitting||!runtime)return {status:'BLOCKED',reason:'HOST_NOT_READY'};
+  const result=await upgradeReadiness();
+  if(result.status!=='READY_FOR_BACKUP')return result;
+  return runtime.prepareBrowserUpdate();
+ });
+ settingsSaveTail=action.catch(()=>{});return action;
 });
 ipcMain.handle('mcpgo:check-updates',()=>checkUpdates(appVersion));
 ipcMain.handle('mcpgo:open-update',(_event,url)=>shell.openExternal(safeReleaseUrl(url)));
@@ -228,7 +239,15 @@ ipcMain.handle('mcpgo:browser-update',(_event,browser)=>{
 });
 app.on('second-instance',openWindow);
 app.on('window-all-closed',()=>{}); // Closing the window keeps the tray agent alive.
-app.on('before-quit',()=>{diag('windows.app.beforeQuit');quitting=true;runtime?.stop()});
+app.on('before-quit',event=>{
+ if(stopComplete)return;
+ event.preventDefault();if(stopPending)return;
+ stopPending=true;quitting=true;diag('windows.app.beforeQuit');
+ Promise.resolve(settingsSaveTail).then(()=>runtime?.stop(new Set(),{preserveForUpdate:true}))
+  .then(ok=>{if(ok===false)diag('windows.runtime.browser_host.stop_unknown')})
+  .catch(()=>diag('windows.runtime.browser_host.stop_unknown'))
+  .finally(()=>{stopComplete=true;app.quit()});
+});
 app.whenReady().then(async()=>{
  importInstallerEvents();
  diag('windows.app.ready',{version:appVersion,platform:process.platform,arch:process.arch,appPath:app.getAppPath(),userData:app.getPath('userData'),packaged:app.isPackaged});
@@ -236,6 +255,7 @@ app.whenReady().then(async()=>{
  runtime=new Runtime({resourceRoot:root,userData:app.getPath('userData'),
  nodeExecutable:app.isPackaged?path.join(root,'node','node.exe'):
    path.join(root,'windows','vendor','node','node.exe'),browser:settings.public().browser,
+ browserServiceFactory:app.isPackaged?config=>new BrowserServiceClient(config):null,
  credentials:target=>target==='playwrightExtension'?settings.extensionToken():
   settings.credential(target==='browser'?'browserTunnel':'terminal'),onChange:publish});
  openWindow();

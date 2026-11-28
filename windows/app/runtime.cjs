@@ -115,13 +115,15 @@ function servicePlanIdentity(plan){
  return crypto.createHash('sha256').update(JSON.stringify([plan.file,plan.args,plan.cwd,env])).digest('hex');
 }
 class Runtime {
-  constructor({resourceRoot,userData,nodeExecutable,credentials,onChange=()=>{},browser='chrome',portProbe=listening}) {
+  constructor({resourceRoot,userData,nodeExecutable,credentials,onChange=()=>{},browser='chrome',portProbe=listening,browserServiceFactory=null}) {
     this.paths=runtimePaths(resourceRoot,userData);
     this.resourceRoot=resourceRoot;
     this.userData=userData;
     this.nodeExecutable=nodeExecutable;
     this.credentials=credentials;
     this.portProbe=portProbe;
+    this.browserServiceFactory=browserServiceFactory;
+    this.browserHandoff=null;
     this.onChange=onChange;
     this.browser=browser==='msedge'?'msedge':'chrome';
     this.entries=new Map();
@@ -267,7 +269,7 @@ class Runtime {
       MCPGO_ONESHOT_CONFIG:p.config,MCPGO_JOB_ROOT:path.join(this.userData,'OneShotJobs'),
       MCPGO_TERMINAL_CONFIG:path.join(this.userData,'terminal','config.json'),MCPGO_NODE_PTY_MODULE:p.ptyModule,MCPGO_ENABLE_FILES:'1'});
     if(name==='autosend')return this.node(p.autosend,[],{
-      MCPHUB_AUTOSEND_STATE:path.join(this.userData,'AutoSend','tasks.json')});
+      MCPHUB_AUTOSEND_STATE:path.join(this.userData,'AutoSend','tasks.json'),MCPHUB_AUTOSEND_REQUIRE_MANAGED_BROWSER:this.browserServiceFactory?'1':'0'});
     if(name==='messaging')return {file:p.python,args:[p.messaging,'serve'],cwd:path.dirname(p.messaging),
       env:{...process.env,PYTHONUTF8:'1',PYTHONIOENCODING:'utf-8',MCPHUB_MESSAGE_DB:path.join(this.userData,'Messaging','messages.sqlite3')}};
     if(name==='autosendBrowser'){
@@ -317,6 +319,50 @@ class Runtime {
     }
     throw Error('UNKNOWN_SERVICE');
   }
+  async launchManagedBrowser(record,p){
+    const env=Object.fromEntries(['PLAYWRIGHT_MCP_SESSION_NAME','PLAYWRIGHT_MCP_SESSION_COLOR','PLAYWRIGHT_MCP_REJECT_UNSAFE','PLAYWRIGHT_MCP_PING_TIMEOUT_MS'].filter(k=>typeof p.env[k]==='string').map(k=>[k,p.env[k]]));
+    try{
+      record.browserService=this.browserServiceFactory({resourceRoot:this.resourceRoot,userData:this.userData,
+        token:p.env.PLAYWRIGHT_MCP_EXTENSION_TOKEN,args:p.args.slice(1),environment:env});
+      const proof=await record.browserService.ensure();
+      if(!this.running||this.entries.get('autosendBrowser')!==record)return;
+      if(proof?.state!=='READY'||!Number.isSafeInteger(proof.pid)||proof.pid<=0||!Number.isSafeInteger(proof.leaseUntil)||proof.leaseUntil<=Date.now())throw Error('HOST_UNKNOWN');
+      record.hostGeneration=proof.generation;record.planIdentity=servicePlanIdentity(p);
+      record.child={pid:proof.pid,exitCode:null,killed:false};record.state='running';record.startedAt=Date.now();record.renewAt=Date.now()+20000;
+      diag(this.userData,'windows.runtime.browser_host.attached',{pid:proof.pid});
+    }catch(e){if(this.entries.get('autosendBrowser')===record){record.child=null;record.state='error: '+(/^HOST_[A-Z_]+$/.test(e.message)?e.message:'HOST_UNKNOWN');}}
+    this.report();
+  }
+  async renewManagedBrowser(){
+    const record=this.entries.get('autosendBrowser');
+    if(!record?.browserService||record.state!=='running'||record.renewAt>Date.now()||record.holding)return;
+    if(this.browserHandoff?.record===record&&this.browserHandoff.leaseUntil-Date.now()>30000)return;
+    this.browserHandoff=null;
+    record.renewAt=Date.now()+20000;
+    const pending=Promise.resolve().then(()=>record.browserService.attach(record.hostGeneration));
+    record.hostControl=pending.catch(()=>{});
+    try{
+      const r=await pending;
+      if(this.entries.get('autosendBrowser')!==record)return;
+      if(r.state!=='READY'||r.generation!==record.hostGeneration||r.pid!==record.child?.pid)throw Error('HOST_STALE');
+    }catch(e){if(this.entries.get('autosendBrowser')===record){record.state='error: HOST_LEASE_UNKNOWN';record.child=null;this.report();}}
+  }
+  async prepareBrowserUpdate(){
+    const record=this.entries.get('autosendBrowser');
+    if(!this.running||record?.state!=='running'||!record.browserService||!record.hostGeneration)throw Error('HOST_NOT_READY');
+    if(record.holding)throw Error('HOST_HANDOFF_BUSY');
+    record.holding=true;
+    try{
+      await record.hostControl;
+      if(!this.running||this.entries.get('autosendBrowser')!==record||record.state!=='running')throw Error('HOST_NOT_READY');
+      const pending=record.browserService.hold(record.hostGeneration);
+      record.hostControl=pending.catch(()=>{});
+      const result=await pending;
+      if(!this.running||this.entries.get('autosendBrowser')!==record||result.state!=='READY'||result.generation!==record.hostGeneration||result.pid!==record.child?.pid||!Number.isSafeInteger(result.leaseUntil)||result.leaseUntil<=Date.now())throw Error('HOST_HANDOFF_UNKNOWN');
+      this.browserHandoff={record,leaseUntil:result.leaseUntil};
+      return {status:'HELD',leaseUntil:result.leaseUntil};
+    }finally{record.holding=false;}
+  }
   async launch(name){
     if(!this.running)return;
     const old=this.entries.get(name);
@@ -330,6 +376,7 @@ class Runtime {
       p=await this.plan(name);
       if(!this.running||this.entries.get(name)!==record)return;
       if(!p){record.state='unconfigured';diag(this.userData,'windows.runtime.unconfigured',{service:name});this.report();return}
+      if(name==='autosendBrowser'&&this.browserServiceFactory){await this.launchManagedBrowser(record,p);return;}
       if(ENDPOINTS[name]&&await this.portProbe(ENDPOINTS[name],350)){
         if(!this.running||this.entries.get(name)!==record)return;
         record.state='error: PORT_OCCUPIED';
@@ -487,9 +534,16 @@ class Runtime {
     this.running=true;
     const generation=++this.generation;
     fs.mkdirSync(this.userData,{recursive:true});
-    await Promise.all(CORE_SERVICES.map(name=>this.launch(name)));
+    if(this.browserServiceFactory){
+      await Promise.all(CORE_SERVICES.filter(n=>n!=='autosend').map(name=>this.launch(name)));
+      if(!this.running||generation!==this.generation)return;
+      if(this.entries.get('autosendBrowser')?.state==='running')await this.launch('autosend');
+      else this.entries.set('autosend',{state:'blocked: BROWSER_HOST_REQUIRED',child:null,timer:null});
+    }else await Promise.all(CORE_SERVICES.map(name=>this.launch(name)));
     // Wait for the real local listeners, not just a spawned process.
     const pump=async()=>{
+      if(!this.running||generation!==this.generation)return;
+      await this.renewManagedBrowser();
       if(!this.running||generation!==this.generation)return;
       const active=name=>this.entries.get(name)?.child?.exitCode===null;
       let terminalUrl;
@@ -575,10 +629,13 @@ class Runtime {
         }
       }
     }
-    this.stop(keep);
+    if(!await this.stop(keep))throw Error('HOST_STOP_UNKNOWN');
     return this.start();
   }
-  stop(keep=new Set()){
+  async stop(keep=new Set(),{preserveForUpdate=false}={}){
+    const retained=preserveForUpdate&&this.browserHandoff?.leaseUntil>Date.now()+5000?this.browserHandoff.record:null;
+    const stopped=[];
+    this.browserHandoff=null;
     diag(this.userData,'windows.runtime.stop');
     this.running=false;
     this.generation=(this.generation||0)+1;
@@ -586,7 +643,9 @@ class Runtime {
     for(const [name,item] of this.entries){
       if(keep.has(name))continue;
       if(item.timer)clearTimeout(item.timer);
-      if(item.child&&item.child.exitCode===null)killOwnedTree(item.child.pid);
+      if(item.browserService){
+        if(item!==retained&&item.hostGeneration)stopped.push(Promise.resolve(item.hostControl).then(()=>item.browserService.stopAndWait(item.hostGeneration)).catch(()=>false));
+      }else if(item.child&&item.child.exitCode===null)killOwnedTree(item.child.pid);
       this.entries.delete(name);
     }
     this.healthEvidence=null;
@@ -597,6 +656,7 @@ class Runtime {
     this.browserProbePid=null;
     this.browserProbe=null;
     this.report();
+    return (await Promise.all(stopped)).every(v=>v===true);
   }
 }
 module.exports={mcpReady,tunnelReady,extensionProfile,Runtime,assertTunnelId,clientArgs,terminalEndpoint,runtimePaths,listening,killOwnedTree,CORE_SERVICES,writeBrowserGeneration,servicePlanIdentity};

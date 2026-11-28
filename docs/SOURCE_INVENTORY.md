@@ -124,7 +124,7 @@
 | `playwright/workspace-response.mjs` | 47 | `5fa8c34edd974131` |
 | `autosend/browser-client.mjs` | 104 | `4919ecb2e4ecab19` |
 | `autosend/browser-events.mjs` | 55 | `6b24eef05206bd4f` |
-| `autosend/browser-generation.mjs` | 26 | `c070bd28edc0bc00` |
+| `autosend/browser-generation.mjs` | 31 | `b02c489dea71b365` |
 | `autosend/browser-health.mjs` | 25 | `835b8994d24301ab` |
 | `autosend/busy-retry.mjs` | 35 | `4cb664f5eae4ebfe` |
 | `autosend/chat-handoff.mjs` | 148 | `58b8233388e8cd56` |
@@ -143,7 +143,7 @@
 | `autosend/preview-check.mjs` | 80 | `d0181e58cf7ef9e4` |
 | `autosend/reconciliation.mjs` | 166 | `0476f93271a06880` |
 | `autosend/schedule.mjs` | 146 | `04445c15bf9cea3d` |
-| `autosend/server.mjs` | 840 | `00df61c7453c6eca` |
+| `autosend/server.mjs` | 849 | `a3e0a27faad2013b` |
 | `autosend/simulated-browser.mjs` | 172 | `de94c11634d4d9c0` |
 | `autosend/smart-continuation.mjs` | 35 | `4bc9841d3367a1df` |
 | `autosend/smart-v2-browser.mjs` | 82 | `3701df89aa1b5d19` |
@@ -164,7 +164,7 @@
 | `autosend/tests/handoff-unlock.test.mjs` | 64 | `54405e8c4515f962` |
 | `autosend/tests/live-work-evidence.manual.mjs` | 44 | `dccbabae3fa1f897` |
 | `autosend/tests/local-security.test.mjs` | 63 | `fc6ba1f736a713ac` |
-| `autosend/tests/mcp03-browser-generation.test.mjs` | 50 | `bc4eb5556bde1765` |
+| `autosend/tests/mcp03-browser-generation.test.mjs` | 63 | `d199f7821cfa2dd3` |
 | `autosend/tests/mcp03-generation-race.test.mjs` | 115 | `a880b7a2bab21a65` |
 | `autosend/tests/mcp03-recovery.test.mjs` | 188 | `32d1995ff45decdc` |
 | `autosend/tests/model-use-ledger.test.mjs` | 96 | `93af96468d863f3c` |
@@ -242,16 +242,17 @@
 | `tools/sync_readme.py` | 23 | `fa026188f89f64b8` |
 | `windows/HOTFIX_RELEASE_MANIFEST.json` | 31 | `1adb63a379b54aa1` |
 | `windows/README.md` | 201 | `201d803ed0127919` |
+| `windows/app/browser-service.cjs` | 342 | `45d1e21c3fbb7ee9` |
 | `windows/app/diagnostics.cjs` | 62 | `ec98a56cb0c099c8` |
 | `windows/app/health-contract.cjs` | 204 | `d0900646ecd47af4` |
-| `windows/app/index.html` | 118 | `cf9438227f95906f` |
+| `windows/app/index.html` | 118 | `b422151d716cf3ff` |
 | `windows/app/local-api.cjs` | 55 | `9a6dc55b1d117c5e` |
-| `windows/app/main.cjs` | 250 | `d9450a18d725d6d6` |
+| `windows/app/main.cjs` | 270 | `9d6e0509e0d4d24c` |
 | `windows/app/onboarding.cjs` | 63 | `bc4191e562a54379` |
-| `windows/app/preload.cjs` | 33 | `964342a9f7cef15d` |
+| `windows/app/preload.cjs` | 34 | `4fcf1713f29fe030` |
 | `windows/app/project-view.js` | 106 | `8e1c3afca331ccc9` |
-| `windows/app/renderer.js` | 882 | `4eaa48dcb15dcfb1` |
-| `windows/app/runtime.cjs` | 602 | `25a32a4b28d66d35` |
+| `windows/app/renderer.js` | 891 | `e16f9f11fe9f8f8d` |
+| `windows/app/runtime.cjs` | 662 | `13648b61dffdebb8` |
 | `windows/app/settings.cjs` | 129 | `b3872286f24021ff` |
 | `windows/app/skills.cjs` | 21 | `92cadd2cdc79f687` |
 | `windows/app/style.css` | 205 | `910cb9973fc6d627` |
@@ -267,6 +268,7 @@
 | `windows/tests/autosend-hotfix-regression.test.cjs` | 75 | `e88b019755fa8d78` |
 | `windows/tests/browser-agent-parity.test.cjs` | 43 | `70fa9359ce43c8fa` |
 | `windows/tests/browser-compat.test.cjs` | 23 | `1b55c2f4f5cb86b0` |
+| `windows/tests/browser-service-continuity.test.cjs` | 96 | `55b0695aed3c1289` |
 | `windows/tests/diagnostics.test.cjs` | 41 | `067b0b874c1ae6cc` |
 | `windows/tests/fixtures/mcp13-mock-preload.js` | 59 | `ce048bba9c92ae0e` |
 | `windows/tests/fixtures/mcp13-ui-server.cjs` | 31 | `39b61ff53f6a056c` |
@@ -279,7 +281,7 @@
 | `windows/tests/mcp06-persistent-restart-budget.test.cjs` | 105 | `42dc9877c40d4b46` |
 | `windows/tests/mcp07-transaction.test.cjs` | 102 | `60b6020a062e2898` |
 | `windows/tests/mcp07-upgrade-preflight.test.cjs` | 119 | `3fd6564b31412f8c` |
-| `windows/tests/mcp07-upgrade-ui.test.cjs` | 50 | `fd26d262e93dbdfb` |
+| `windows/tests/mcp07-upgrade-ui.test.cjs` | 63 | `2467c641456f5997` |
 | `windows/tests/mcp08-09-runtime-packaging.test.cjs` | 15 | `19d590f3dce8c2e3` |
 | `windows/tests/mcp08-native-auth.test.cjs` | 60 | `2322cafcb53a7310` |
 | `windows/tests/mcp09-queue-packaging.test.cjs` | 15 | `04f61e6da561a7aa` |
@@ -295,7 +297,7 @@
 | `windows/tests/onboarding-ui.test.cjs` | 77 | `3ef17920e476bfb0` |
 | `windows/tests/package.test.cjs` | 84 | `2adedcaf3f3a6a46` |
 | `windows/tests/python-runtime.test.cjs` | 54 | `939bbb842abb750c` |
-| `windows/tests/runtime.test.cjs` | 194 | `c4d69b2d416597a2` |
+| `windows/tests/runtime.test.cjs` | 232 | `2ff9674749ce68c4` |
 | `windows/tests/settings.test.cjs` | 122 | `fd68e57b4b0c2677` |
 | `windows/tests/skills.test.cjs` | 41 | `afb59e0397546192` |
 | `windows/tests/supervisor.test.cjs` | 91 | `23b086a9d6ad48c2` |
@@ -303,6 +305,6 @@
 | `windows/tests/updates.test.cjs` | 73 | `5944c567cb741ed7` |
 | `windows/verify-build.py` | 118 | `7d88de9161dfedfe` |
 
-Всего файлов в выбранном source-only срезе: **296**.
+Всего файлов в выбранном source-only срезе: **298**.
 
 Важно: отсутствие файла в этом инвентаре не доказывает отсутствие выполняемого кода где-либо на диске. Исторические или генерируемые компоненты намеренно исключены; для публичного исходного архива требуется отдельный полный аудит tree.
