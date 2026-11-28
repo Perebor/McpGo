@@ -113,3 +113,33 @@ test('next-task diagnostic distinguishes owner action from malformed task marker
   assert.equal(r.evidence?.code,code);
  }
 });
+import {deliveryEvidence,completedReplyUserAnchor} from '../delivery.mjs';
+import {fingerprint} from '../reconciliation.mjs';
+const uid='11111111-1111-4111-8111-111111111111',aid='22222222-2222-4222-8222-222222222222';
+test('measurement anchor requires two stable completed reply identities, never a busy or changed reply',()=>{
+ const p={...page,lastUserId:uid,latestAssistantId:aid,url,streamStatus:'COMPLETE'};
+ assert.equal(completedReplyUserAnchor(p,{...p},url),fingerprint(uid));
+ assert.equal(completedReplyUserAnchor(p,{...p,latestAssistantId:uid},url),null);
+ assert.equal(completedReplyUserAnchor({...p,streamStatus:'IS_STREAMING'},p,url),null);
+ assert.equal(completedReplyUserAnchor(p,{...p,latestAssistantTail:'Different'},url),null);
+ assert.equal(completedReplyUserAnchor({...p,lastUserId:'bad'},p,url),null);
+});
+test('verified receipt carries only a hash of the exact newly identified user ID',()=>{
+ const before={userCount:1,lastUserId:uid,lastUserText:'old'};
+ const after={url,lastUserText:'outbound',lastUserId:aid,userCount:2,editorText:''};
+ const proof=deliveryEvidence(before,after,'outbound',url);
+ assert.equal(proof.messageFound,true);assert.equal(proof.verifiedUserIdHash,fingerprint(aid));
+ assert.equal(JSON.stringify(proof).includes(aid),false);
+ assert.equal(deliveryEvidence(before,{...after,lastUserId:uid},'outbound',url).verifiedUserIdHash,undefined);
+ assert.equal(deliveryEvidence(before,{...after,lastUserText:'wrong'},'outbound',url,proof).verifiedUserIdHash,undefined);
+});
+test('measurement deferral occurs before typing and before durable Send claim, even with no next-task marker',async()=>{
+ for(const body of ['Done.\nСледующая задача: Verify MCP-03.','Done.\nСледующая задача: NEED_OWNER']){
+  const chat=fixture(body);chat.assistant.messageId=aid;
+  const q=chat.document.querySelectorAll.bind(chat.document);
+  chat.document.querySelectorAll=sel=>{const out=q(sel);if(sel==='[data-message-author-role="user"]')for(const el of out)el.messageId=uid;return out};
+  let hooks=0,claims=0;
+  const result=await deliverViaPlaywright(newTask({...config,message:'Earlier user message'}),async()=>{claims++;throw Error('must not claim')},{client:new SimulatedMcp([chat]),wait:noWait,beforeNextTask:(anchor,matches)=>{hooks++;assert.equal(anchor,fingerprint(uid));assert.equal(matches,true);return false}});
+  assert.equal(result.evidence.code,'LOCAL_CYCLE_MEASUREMENT_PENDING');assert.equal(hooks,1);assert.equal(claims,0);assert.equal(chat.clicks,0);assert.equal(chat.editorText,'');
+ }
+});

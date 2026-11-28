@@ -128,23 +128,24 @@
 | `autosend/browser-health.mjs` | 25 | `835b8994d24301ab` |
 | `autosend/busy-retry.mjs` | 35 | `4cb664f5eae4ebfe` |
 | `autosend/chat-handoff.mjs` | 148 | `58b8233388e8cd56` |
-| `autosend/chat-state.mjs` | 115 | `5ebff06a80cad2c4` |
+| `autosend/chat-state.mjs` | 116 | `29f4b74ee43006ac` |
 | `autosend/conversation-fsm.mjs` | 87 | `d5fda61b6cf3d7fb` |
 | `autosend/core.mjs` | 316 | `e794954bbdeb9243` |
-| `autosend/delivery.mjs` | 588 | `f0f084242ba16008` |
+| `autosend/delivery.mjs` | 608 | `f987c9d660c56568` |
 | `autosend/extension-diagnostic.mjs` | 18 | `02bb6b18401b7f62` |
 | `autosend/force-remove.mjs` | 60 | `634160d46589fcb8` |
 | `autosend/github-ci-evidence.mjs` | 137 | `d48f96bd93609337` |
 | `autosend/github-work-adapter.mjs` | 152 | `48db0038c4c64409` |
 | `autosend/guarded-send.mjs` | 196 | `bb23cae344db5775` |
 | `autosend/handoff-coordinator.mjs` | 223 | `d2f0d093ff6f0bd6` |
-| `autosend/local-cycle-ledger.mjs` | 131 | `0b93d68df1548106` |
+| `autosend/local-cycle-automation.mjs` | 99 | `15592b90739eb3f8` |
+| `autosend/local-cycle-ledger.mjs` | 159 | `94891a43cb4f0b55` |
 | `autosend/model-use-ledger.mjs` | 249 | `ce29f6bd3832d7fd` |
 | `autosend/persistent-tabs.mjs` | 119 | `46892a26b2ea6551` |
 | `autosend/preview-check.mjs` | 80 | `d0181e58cf7ef9e4` |
 | `autosend/reconciliation.mjs` | 166 | `0476f93271a06880` |
 | `autosend/schedule.mjs` | 146 | `04445c15bf9cea3d` |
-| `autosend/server.mjs` | 849 | `a3e0a27faad2013b` |
+| `autosend/server.mjs` | 860 | `e7850bcb51005006` |
 | `autosend/simulated-browser.mjs` | 172 | `de94c11634d4d9c0` |
 | `autosend/smart-continuation.mjs` | 35 | `4bc9841d3367a1df` |
 | `autosend/smart-v2-browser.mjs` | 82 | `3701df89aa1b5d19` |
@@ -164,7 +165,7 @@
 | `autosend/tests/handoff-real-hub-e2e.test.mjs` | 166 | `6d7bce74c677af42` |
 | `autosend/tests/handoff-unlock.test.mjs` | 64 | `54405e8c4515f962` |
 | `autosend/tests/live-work-evidence.manual.mjs` | 44 | `dccbabae3fa1f897` |
-| `autosend/tests/local-cycle-ledger.test.mjs` | 76 | `492144fcf3a59ff3` |
+| `autosend/tests/local-cycle-ledger.test.mjs` | 126 | `e5cb6e3e9eaf37ea` |
 | `autosend/tests/local-security.test.mjs` | 63 | `fc6ba1f736a713ac` |
 | `autosend/tests/mcp03-browser-generation.test.mjs` | 63 | `d199f7821cfa2dd3` |
 | `autosend/tests/mcp03-generation-race.test.mjs` | 115 | `a880b7a2bab21a65` |
@@ -172,7 +173,7 @@
 | `autosend/tests/model-use-ledger.test.mjs` | 96 | `93af96468d863f3c` |
 | `autosend/tests/modern-reply.test.mjs` | 62 | `f60084c22fab412c` |
 | `autosend/tests/mutation-guard.test.mjs` | 62 | `01f940841ac5132f` |
-| `autosend/tests/next-task.test.mjs` | 115 | `0deb58139a4c357b` |
+| `autosend/tests/next-task.test.mjs` | 145 | `b2432769c7928061` |
 | `autosend/tests/no-tab-creation.test.mjs` | 18 | `96c1c6773034c1f4` |
 | `autosend/tests/preview-check.test.mjs` | 71 | `9303b2d1fe909246` |
 | `autosend/tests/reconciliation.test.mjs` | 245 | `b57ff6f7eb74987d` |
@@ -306,8 +307,8 @@
 | `windows/tests/supervisor.test.cjs` | 91 | `23b086a9d6ad48c2` |
 | `windows/tests/ui-parity.test.cjs` | 156 | `8a6bd601e1b31940` |
 | `windows/tests/updates.test.cjs` | 73 | `5944c567cb741ed7` |
-| `windows/verify-build.py` | 118 | `e31baf1fe022ac70` |
+| `windows/verify-build.py` | 118 | `d4d67c0646d16fc6` |
 
-Всего файлов в выбранном source-only срезе: **301**.
+Всего файлов в выбранном source-only срезе: **302**.
 
 Важно: отсутствие файла в этом инвентаре не доказывает отсутствие выполняемого кода где-либо на диске. Исторические или генерируемые компоненты намеренно исключены; для публичного исходного архива требуется отдельный полный аудит tree.

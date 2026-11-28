@@ -213,11 +213,12 @@ export function deliveryEvidence(before,after,message,expectedUrl,previousEviden
    observations.userInsertionDelta>0&&
    observations.assistantActivitySeen===true;
  const verified=countedProof||virtualizedProof;
+ const verifiedUserIdHash=verified&&stableReplyId(before?.lastUserId)&&stableReplyId(after?.lastUserId)&&before.lastUserId!==after.lastUserId?fingerprint(after.lastUserId):undefined;
  const code=verified?
    (virtualizedProof&&!countedProof?'USER_BUBBLE_VERIFIED_VIRTUALIZED':'USER_BUBBLE_VERIFIED'):
    current.code;
  return safeEvidence({...observations,...current,
-   code,messageFound:verified,virtualizedProof:virtualizedProof&&!countedProof,
+   code,messageFound:verified,verifiedUserIdHash,virtualizedProof:virtualizedProof&&!countedProof,
    // Carry positive observations forward; count deltas and current URL still
    // reflect this specific snapshot and are not accepted without live match.
    editorCleared:observations.editorCleared,
@@ -234,6 +235,17 @@ function generationIdle(page){
  if(page.streamStatus==='UNKNOWN'||page.streamStatus==='IS_STREAMING')return false;
  if(page.streamStatus==='COMPLETE')return !streamBusy(page);
  return !page.stop&&!page.busyText;
+}
+const stableReplyId=id=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
+/** Stable, complete, explicitly identified response only; no message text is exported. */
+export function completedReplyUserAnchor(page,steady,url){
+ if(!page||!steady||!sameChatGPTConversation(page.url,url)||!sameChatGPTConversation(steady.url,url)||
+    page.latestAssistantAfterUser!==true||steady.latestAssistantAfterUser!==true||!generationIdle(page)||!generationIdle(steady)||
+    page.connectionInterrupted||steady.connectionInterrupted||page.continuationAvailable||steady.continuationAvailable||
+    !stableReplyId(page.lastUserId)||!stableReplyId(page.latestAssistantId)||page.lastUserId===page.latestAssistantId||
+    page.lastUserId!==steady.lastUserId||page.latestAssistantId!==steady.latestAssistantId||
+    typeof page.latestAssistantTail!=='string'||!page.latestAssistantTail.trim()||page.latestAssistantTail!==steady.latestAssistantTail)return null;
+ return fingerprint(page.lastUserId);
 }
 // The composer can trigger React mutations in <main> even when an answer is
 // complete. Only actual stream progress, a changed conversation, or changed
@@ -400,6 +412,14 @@ export async function deliverViaPlaywright(task,aboutToClick=async()=>{},deps={}
    evidence:safeEvidence({code:'READY_NOT_STABLE'}),
    error:'Состояние страницы изменялось во время проверки; отправка отложена'};
   if(task.next_task_mode===true){
+   const anchor=completedReplyUserAnchor(page,steady,task.url);
+   // Only the configured task can defer for an independent measurement worker.
+   // This hook runs before typing/receipt reservation; failures cannot replay Send.
+   if(anchor&&typeof deps.beforeNextTask==='function'){
+    let measurementReady=true;
+    try{measurementReady=deps.beforeNextTask(anchor,renderedUserTextMatches(page.lastUserText,task.message))!==false}catch{}
+    if(!measurementReady)return {status:'deferred',reason:'local_cycle_measurement',evidence:safeEvidence({code:'LOCAL_CYCLE_MEASUREMENT_PENDING',clickCommitted:false}),error:'Проверяется локальный результат Git и тестов; Send не нажимался'};
+   }
    continuation=nextTaskCandidate(page,task);
    const previous=nextTaskCandidate(steady,task);
    if(!continuation||!previous||continuation.marker!==previous.marker||

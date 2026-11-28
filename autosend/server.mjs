@@ -27,6 +27,7 @@ import {PersistentTabRecovery,loadTabConsent,allowedTarget} from './persistent-t
 import {autosendMcp} from './browser-client.mjs';
 import {inspectExtensionConnection} from './extension-diagnostic.mjs';
 import {modelUsageEventForAttempt,syncModelUsageLedger,readModelUsageSummary} from './model-use-ledger.mjs';
+import {createLocalCycleAutomation,loadLocalCyclePolicy} from './local-cycle-automation.mjs';
 
 const PORT=Number(process.env.MCPHUB_AUTOSEND_PORT || 8972);
 let backendOnline=false;let backendLastError='';let browserOnline=false;let browserLastError='';let browserLastSeen=null;let workerBusy=false;
@@ -61,10 +62,16 @@ finalizeForcedRemovals(db);
 const MAX_IN_FLIGHT=240000;
 const usageLedgerPath=path.join(path.dirname(stateFile),'usage.sqlite3');
 let usageLedgerFault=null;
+let localCycle=createLocalCycleAutomation({ledger:usageLedgerPath,policy:null});
+let localCyclePolicyState='NOT_CONFIGURED';
+try{
+ const policy=loadLocalCyclePolicy(path.join(path.dirname(stateFile),'local-cycle-policy.json'));
+ if(policy){localCycle=createLocalCycleAutomation({ledger:usageLedgerPath,policy});localCyclePolicyState='CONFIGURED';}
+}catch{localCyclePolicyState='INVALID_POLICY';}
 function modelUsageStatus(){
  try{
   if(usageLedgerFault)return {state:'UNKNOWN',reason:usageLedgerFault,rows:[]};
-  return {state:'LOCAL_AUTOSEND_RECEIPTS',rows:readModelUsageSummary(usageLedgerPath)};
+  return {state:'LOCAL_AUTOSEND_RECEIPTS',localCycleAutomation:localCyclePolicyState,rows:readModelUsageSummary(usageLedgerPath)};
  }catch{
   return {state:'UNKNOWN',reason:'LEDGER_READ_UNAVAILABLE',rows:[]};
  }
@@ -517,6 +524,7 @@ function recordAttempt(t,result,error='',evidence=null){
  if(observation)attempt.model_usage_observation=observation;
  db.attempts.push(attempt);
  db.attempts=db.attempts.slice(-500);
+ return attempt;
 }
 async function reconcilePending(){
  const t=db.tasks.find(x=>canReconcile(x));
@@ -527,6 +535,7 @@ async function reconcilePending(){
   // Older builds overwrote positive DOM insertion evidence on the next
   // unsuccessful poll. Recover it from THIS click's timestamped journal;
   // still require a fresh exact user bubble and assistant activity.
+  let measuredAttempt=null;
   if(restoreAttemptEvidence(t,db.attempts))persist();
   const result=await reconcileViaPlaywright({...t,message:smartTaskMessage(t)},t.verification);
   if(result.status==='verified'){
@@ -534,7 +543,7 @@ async function reconcilePending(){
    finishVerified(t);
    promoteSmartReceipt(t);
    approvedTabs.update(t.id,true);browserOnline=true;browserLastSeen=now();
-   recordAttempt(t,'verified','',proof);
+   measuredAttempt=recordAttempt(t,'verified','',proof);
   }else if(expired(t)){
    finishUnknown(t,'Интерфейс чата не показал однозначное подтверждение.',result.evidence);
    recordAttempt(t,'unknown',t.last_error);
@@ -542,6 +551,7 @@ async function reconcilePending(){
    scheduleNextCheck(t,result.reason,Date.now(),result.evidence);
   }
   persist();
+  if(measuredAttempt&&!usageLedgerFault)localCycle.onVerified(t,measuredAttempt);
  }catch(e){
   if(expired(t)){
    finishUnknown(t,'Нет достоверной информации после браузерной ошибки',
@@ -696,7 +706,7 @@ async function runScheduled(){
    recordSlot(t,slotId,scheduledAt,'committed');
    t.status='sending';t.delivery_stage='click-committed';t.last_stage_at=now();persist();
    return actionId;
-  });
+  },{beforeNextTask:(anchor,matchesOutbound)=>localCycle.beforeNext(t,anchor,matchesOutbound)});
   if(['CHAT_TAB_MISSING','AMBIGUOUS_CHAT_TABS'].includes(result?.evidence?.code)){
    approvedTabs.update(t.id,false);browserOnline=approvedTabs.size>0;
   }
@@ -749,10 +759,11 @@ async function runScheduled(){
    )+(result.error||'следующая проверка по расписанию')+
      (fastBusyRetry?' Следующая проверка через ~1 минуту.':'');
   }
-  recordAttempt(t,t.status==='verifying'?'verifying':
+  const attempt=recordAttempt(t,t.status==='verifying'?'verifying':
     result.status==='deferred'?(result.reason==='busy'?'busy':'deferred'):result.status,
     t.last_error,result.evidence);
   persist();
+  if(attempt.result==='verified'&&!usageLedgerFault)localCycle.onVerified(t,attempt);
  }catch(e){
   if(t.verification){
    scheduleNextCheck(t,'Проверка прервана',Date.now(),

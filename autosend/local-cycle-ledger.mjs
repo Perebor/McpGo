@@ -53,13 +53,29 @@ function receipt(db,taskId,receiptId){
  return r;
 }
 const publicStart=r=>({receipt:r.receipt,taskId:r.task_id,baseline:r.baseline,branch:r.branch,startedAt:r.started_at,receiptTime:r.receipt_time});
-export function beginLocalCycle({repo,ledger,taskId,receiptId}){
+function autoGuard(db,{taskId,receiptId,autoToken,expectedBranch},s,phase){
+ if(expectedBranch!==undefined&&expectedBranch!==s.branch)throw Error('Checkpoint branch mismatch');
+ const table=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mcpgo_auto_cycle_jobs'").get();
+ const j=table?db.prepare('SELECT * FROM mcpgo_auto_cycle_jobs WHERE receipt=?').get(receiptId):null;
+ if(!j&&!autoToken)return null;
+ if(!j||!UUID.test(autoToken||'')||j.run_token!==autoToken||j.task_id!==taskId||
+    j.root_fp!==s.rootFp||j.branch!==s.branch||j.phase!==phase||
+    !Number.isSafeInteger(j.deadline)||j.deadline<=Date.now())throw Error('Automatic checkpoint not authorized or expired');
+ return j;
+}
+function advanceAuto(db,j,phase){
+ if(j&&db.prepare('UPDATE mcpgo_auto_cycle_jobs SET phase=?,failure=NULL WHERE receipt=? AND run_token=? AND phase=?').run(phase,j.receipt,j.run_token,j.phase).changes!==1)
+  throw Error('Automatic checkpoint transition conflict');
+}
+export function beginLocalCycle({repo,ledger,taskId,receiptId,expectedBranch,autoToken}){
  const s=snapshot(repo),db=open(ledger);
  try{return transaction(db,()=>{
+  const job=autoGuard(db,{taskId,receiptId,autoToken,expectedBranch},s,'BEGIN_RUNNING');
   const r=receipt(db,taskId,receiptId);
   const old=db.prepare('SELECT * FROM mcpgo_local_cycles WHERE receipt=?').get(receiptId);
-  if(old){if(old.task_id!==taskId||old.root_fp!==s.rootFp||old.branch!==s.branch||old.baseline!==s.head||old.receipt_fp!==r.event_fingerprint)throw Error('Checkpoint baseline conflict');return publicStart(old)}
+  if(old){if(job)throw Error('Existing checkpoint cannot be claimed automatically');if(old.task_id!==taskId||old.root_fp!==s.rootFp||old.branch!==s.branch||old.baseline!==s.head||old.receipt_fp!==r.event_fingerprint)throw Error('Checkpoint baseline conflict');return publicStart(old)}
   db.prepare('INSERT INTO mcpgo_local_cycles VALUES(?,?,?,?,?,?,?,?,NULL)').run(receiptId,taskId,r.observed_at,r.event_fingerprint,s.rootFp,s.branch,s.head,now());
+  advanceAuto(db,job,'OPEN');
   return publicStart(db.prepare('SELECT * FROM mcpgo_local_cycles WHERE receipt=?').get(receiptId));
  })}finally{db.close()}
 }
@@ -74,12 +90,13 @@ function runTests(root){
  if(p.error||p.status!==0||![tests,passed,failed,skipped,cancelled,todo].every(Number.isSafeInteger)||failed||cancelled||todo||passed<1||passed+skipped!==tests)throw Error('Tests failed or test evidence incomplete');
  return {testsPassed:passed,testsSkipped:skipped,testLogSha256:hash(log),testSuiteSha256:hash(JSON.stringify(files)),testCommand:'node --test --test-reporter=tap (tracked AutoSend + Windows suites)'};
 }
-export function completeLocalCycle({repo,ledger,taskId,receiptId}){
+export function completeLocalCycle({repo,ledger,taskId,receiptId,expectedBranch,autoToken}){
  const db=open(ledger);
  try{
   const c=db.prepare('SELECT * FROM mcpgo_local_cycles WHERE receipt=? AND task_id=?').get(receiptId,taskId);
   if(!c)throw Error('Missing checkpoint');
   const before=snapshot(repo);
+  autoGuard(db,{taskId,receiptId,autoToken,expectedBranch},before,'COMPLETE_RUNNING');
   if(c.root_fp!==before.rootFp||c.branch!==before.branch)throw Error('Checkpoint repo or branch mismatch');
   if(c.result_json){const result=JSON.parse(c.result_json);if(result.head!==before.head)throw Error('Completed checkpoint cannot be reused');return result}
   const r=receipt(db,taskId,receiptId);
@@ -91,19 +108,21 @@ export function completeLocalCycle({repo,ledger,taskId,receiptId}){
   const commits=git(before.root,'rev-list','--reverse',range).trim().split(/\r?\n/).filter(Boolean);
   if(commits.length>100||commits.some(x=>!SHA.test(x)))throw Error('Invalid or oversized commit interval');
   const credited=net.length?commits.filter(sha=>names(git(before.root,'diff-tree','--root','--no-commit-id','--name-only','-r','-z',sha)).some(sourceFile)):[];
-  const proof=runTests(before.root);
+  const proof=autoToken&&!credited.length?{testsPassed:0,testsSkipped:0,testLogSha256:null,testSuiteSha256:null,testCommand:null,testsState:'NOT_RUN_NO_CODE_CHANGE'}:{...runTests(before.root),testsState:'PASS'};
   const after=snapshot(repo);
   if(JSON.stringify(before)!==JSON.stringify(after))throw Error('Git changed during tests');
   return transaction(db,()=>{
+   const job=autoGuard(db,{taskId,receiptId,autoToken,expectedBranch},before,'COMPLETE_RUNNING');
    const fresh=receipt(db,taskId,receiptId);
    if(fresh.event_fingerprint!==c.receipt_fp)throw Error('Receipt changed');
    const current=db.prepare('SELECT * FROM mcpgo_local_cycles WHERE receipt=?').get(receiptId);
    if(!current||current.result_json||current.baseline!==c.baseline)throw Error('Checkpoint completion conflict');
-   if(JSON.stringify(snapshot(repo))!==JSON.stringify(before))throw Error('Git changed before recording');
+   // Git snapshot was checked immediately before this SQLite-only transaction.
    const put=db.prepare('INSERT INTO mcpgo_local_cycle_commits(sha,receipt) VALUES(?,?)');
    for(const sha of credited)put.run(sha,receiptId);
-   const result={...publicStart(c),head:before.head,sourceFiles:new Set(net).size,codeCommits:credited.length,commits:credited,...proof,completedAt:now(),outcome:credited.length?'CODE_AND_TESTS_VERIFIED':'TEST_ONLY',evidenceSource:'LOCAL_GIT_AND_TEST_TEMPORAL_LINK',providerConfirmedCalls:null};
+   const result={...publicStart(c),head:before.head,sourceFiles:new Set(net).size,codeCommits:credited.length,commits:credited,...proof,completedAt:now(),outcome:credited.length?'CODE_AND_TESTS_VERIFIED':autoToken?'NO_CODE_CHANGE':'TEST_ONLY',evidenceSource:'LOCAL_GIT_AND_TEST_TEMPORAL_LINK',providerConfirmedCalls:null};
    db.prepare('UPDATE mcpgo_local_cycles SET result_json=? WHERE receipt=?').run(JSON.stringify(result),receiptId);
+   advanceAuto(db,job,'VERIFIED');
    return result;
   });
  }finally{db.close()}
@@ -113,6 +132,13 @@ export function readLocalProductivity(ledger,taskId){
  const db=open(ledger,true);
  try{
   const summary={checkpointedCycles:0,completedCycles:0,productiveCycles:0,codeCommits:0,sourceFiles:0,testsPassed:0,testsSkipped:0,providerConfirmedCalls:null,measurement:'LOCAL_TEMPORAL_LINK_NOT_CAUSAL_PROOF'};
+  if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mcpgo_auto_cycle_jobs'").get()){
+   const jobs=db.prepare('SELECT phase,COUNT(*) AS n FROM mcpgo_auto_cycle_jobs WHERE task_id=? GROUP BY phase').all(taskId);
+   summary.autoJobs=jobs.reduce((n,j)=>n+Number(j.n),0);
+   summary.autoVerified=Number(jobs.find(j=>j.phase==='VERIFIED')?.n||0);
+   summary.autoUnverified=Number(jobs.find(j=>j.phase==='UNVERIFIED')?.n||0);
+   summary.autoPending=summary.autoJobs-summary.autoVerified-summary.autoUnverified;
+  }
   if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mcpgo_local_cycles'").get())return summary;
   for(const row of db.prepare('SELECT result_json FROM mcpgo_local_cycles WHERE task_id=?').all(taskId)){
    summary.checkpointedCycles++;if(!row.result_json)continue;
@@ -124,8 +150,10 @@ export function readLocalProductivity(ledger,taskId){
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){
  try{
-  const [cmd,ledger,taskId,receiptId,repo]=process.argv.slice(2);
-  if(!['begin','complete','summary'].includes(cmd))throw Error('Usage: begin|complete|summary ledger taskId [receiptId repo]');
-  console.log(JSON.stringify(cmd==='summary'?readLocalProductivity(ledger,taskId):cmd==='begin'?beginLocalCycle({repo,ledger,taskId,receiptId}):completeLocalCycle({repo,ledger,taskId,receiptId})));
+  const [cmd,ledger,taskId,receiptId,repo,expectedBranch,autoToken]=process.argv.slice(2);
+  if(!['begin','complete','summary','auto-begin','auto-complete'].includes(cmd))throw Error('Usage: begin|complete|summary ledger taskId [receiptId repo]');
+  if(cmd.startsWith('auto-')&&(!expectedBranch||!UUID.test(autoToken||'')))throw Error('Missing automatic checkpoint authority');
+  const opts={repo,ledger,taskId,receiptId,...(cmd.startsWith('auto-')?{expectedBranch,autoToken}:{})};
+  console.log(JSON.stringify(cmd==='summary'?readLocalProductivity(ledger,taskId):cmd.endsWith('begin')?beginLocalCycle(opts):completeLocalCycle(opts)));
  }catch(e){console.error(String(e.message));process.exitCode=2}
 }

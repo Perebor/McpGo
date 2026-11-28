@@ -68,6 +68,7 @@ export function safeEvidence(e={}) {
  const out={code:typeof e.code==='string'&&/^[A-Z0-9_]{2,64}$/.test(e.code)?e.code:'UNSPECIFIED'};
  for(const key of boolean)if(typeof e[key]==='boolean')out[key]=e[key];
  for(const key of integers)if(Number.isSafeInteger(e[key]))out[key]=Math.max(-100000,Math.min(100000,e[key]));
+ if(out.messageFound===true&&out.urlMatched===true&&out.lastTextMatched===true&&out.clickCommitted===true&&/^[a-f0-9]{64}$/.test(e.verifiedUserIdHash||''))out.verifiedUserIdHash=e.verifiedUserIdHash;
  return out;
 }
 export function explainEvidence(e={}) {

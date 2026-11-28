@@ -74,3 +74,53 @@ test('a later cycle cannot count an already credited commit or reset an existing
  beginLocalCycle(next);const r=completeLocalCycle(next);assert.equal(r.codeCommits,0);
  const summary=readLocalProductivity(f.opts.ledger,f.opts.taskId);assert.equal(summary.completedCycles,2);assert.equal(summary.codeCommits,1);
 });
+
+import {createLocalCycleAutomation} from '../local-cycle-automation.mjs';
+const anchor='a'.repeat(64),otherAnchor='b'.repeat(64);
+function autoFixture(t,options={}){
+ const f=fixture(t),task={id:f.opts.taskId,next_task_mode:true,schedule_mode:'interval',interval_seconds:60,interval_offset_seconds:0,url:'https://chatgpt.com/g/g-p-11111111111111111111111111111111-mcpgo/c/'+crypto.randomUUID()};
+ const policy={version:1,taskId:task.id,url:task.url,repo:f.opts.repo,branch:f.git('symbolic-ref','--short','HEAD')};
+ const attempt={id:f.opts.receiptId.slice(9),task_id:task.id,result:'verified',diagnostic:{messageFound:true,urlMatched:true,lastTextMatched:true,clickCommitted:true,verifiedUserIdHash:anchor}};
+ const automation=createLocalCycleAutomation({ledger:f.opts.ledger,policy,...options});
+ const phase=()=>{const db=new DatabaseSync(f.opts.ledger,{readOnly:true});try{return db.prepare('SELECT phase FROM mcpgo_auto_cycle_jobs WHERE receipt=?').get(f.opts.receiptId)?.phase}finally{db.close()}};
+ const until=async expected=>{for(let i=0;i<200;i++){if(phase()===expected)return;await new Promise(r=>setTimeout(r,50))}assert.equal(phase(),expected)};
+ return {...f,task,policy,attempt,automation,phase,until};
+}
+test('automatic receipt checkpoint and completed matching reply run real isolated child tests once',async t=>{
+ const f=autoFixture(t);assert.equal(f.automation.beforeNext(f.task,anchor),true,'no historical backfill');
+ assert.equal(f.automation.onVerified(f.task,f.attempt),true);await f.until('OPEN');
+ assert.equal(f.automation.onVerified(f.task,f.attempt),false,'duplicate receipt does not launch');
+ f.commit('autosend/fixture.mjs','export const value=3;\n');
+ assert.equal(f.automation.beforeNext(f.task,anchor),false);await f.until('VERIFIED');
+ assert.equal(f.automation.beforeNext(f.task,anchor),true);
+ const summary=readLocalProductivity(f.opts.ledger,f.opts.taskId);assert.equal(summary.codeCommits,1);assert.equal(summary.testsPassed,2);assert.equal(summary.productiveCycles,1);
+});
+test('automatic cycle rejects unrelated user anchor and never credits the commit',async t=>{
+ const f=autoFixture(t);assert.equal(f.automation.onVerified({...f.task,id:crypto.randomUUID()},f.attempt),false);
+ assert.equal(f.automation.onVerified(f.task,{...f.attempt,diagnostic:{...f.attempt.diagnostic,verifiedUserIdHash:undefined}}),false);
+ assert.equal(f.automation.onVerified(f.task,f.attempt),true);await f.until('OPEN');f.commit('autosend/fixture.mjs','export const value=3;\n');
+ assert.equal(f.automation.beforeNext(f.task,otherAnchor),true);assert.equal(f.phase(),'UNVERIFIED');
+ assert.equal(f.automation.beforeNext(f.task,anchor),true);assert.equal(readLocalProductivity(f.opts.ledger,f.opts.taskId).codeCommits,0);
+});
+test('automatic test failure is terminal unverified and does not block or replay the next send',async t=>{
+ const f=autoFixture(t);assert.equal(f.automation.onVerified(f.task,f.attempt),true);await f.until('OPEN');f.commit('autosend/fixture.mjs','export const value=-1;\n');
+ assert.equal(f.automation.beforeNext(f.task,anchor),false);await f.until('UNVERIFIED');assert.equal(f.automation.beforeNext(f.task,anchor),true);
+ assert.equal(readLocalProductivity(f.opts.ledger,f.opts.taskId).codeCommits,0);
+});
+test('restart preserves pending measurement without launching the same receipt again',t=>{
+ let launches=0,clock=Date.now();const f=autoFixture(t,{now:()=>clock,launch:()=>{launches++;return new Promise(()=>{})}});
+ assert.equal(f.automation.onVerified(f.task,f.attempt),true);assert.equal(launches,1);
+ const recovered=createLocalCycleAutomation({ledger:f.opts.ledger,policy:f.policy,now:()=>clock,launch:()=>{launches++;return new Promise(()=>{})}});
+ assert.equal(recovered.onVerified(f.task,f.attempt),false);assert.equal(recovered.beforeNext(f.task,anchor),false);assert.equal(launches,1);
+ clock+=600000;assert.equal(recovered.beforeNext(f.task,anchor),true);assert.equal(f.phase(),'UNVERIFIED');assert.equal(launches,1);
+});
+test('automatic no-code cycle has verified zero delta and does not invent a test run',async t=>{
+ const f=autoFixture(t);assert.equal(f.automation.onVerified(f.task,f.attempt),true);await f.until('OPEN');
+ assert.equal(f.automation.beforeNext(f.task,anchor),false);await f.until('VERIFIED');
+ const s=readLocalProductivity(f.opts.ledger,f.opts.taskId);assert.equal(s.completedCycles,1);assert.equal(s.productiveCycles,0);assert.equal(s.codeCommits,0);assert.equal(s.testsPassed,0);
+ const db=new DatabaseSync(f.opts.ledger,{readOnly:true});try{const r=JSON.parse(db.prepare('SELECT result_json FROM mcpgo_local_cycles WHERE receipt=?').get(f.opts.receiptId).result_json);assert.equal(r.testsState,'NOT_RUN_NO_CODE_CHANGE');assert.equal(r.testLogSha256,null)}finally{db.close()}
+});
+test('automatic completion refuses edited outbound text even if user identity is unchanged',async t=>{
+ const f=autoFixture(t);assert.equal(f.automation.onVerified(f.task,f.attempt),true);await f.until('OPEN');
+ assert.equal(f.automation.beforeNext(f.task,anchor,false),true);assert.equal(f.phase(),'UNVERIFIED');assert.equal(readLocalProductivity(f.opts.ledger,f.opts.taskId).codeCommits,0);
+});
