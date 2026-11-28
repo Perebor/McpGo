@@ -212,11 +212,10 @@ export function getOrCreateControlToken(file=path.join(path.dirname(stateFile),'
 export function arm(task,now=Date.now()) {
   assertTaskMutable(task);
   if(task.handoff_requires_owner_reconfigure)throw Error('Chat handoff awaits owner approval and browser verification.');
-  // Enabling an interval schedule arms the first attempt immediately.
-  // Subsequent attempts still use the configured cadence and safety checks.
-  const period=task.interval_seconds*1000,phase=(task.interval_offset_seconds??0)*1000;
+  // McpGo next-task mode checks ten seconds after an explicit Start.
+  // Regular intervals still arm immediately; recurring slots retain their grid.
   const next=task.next_task_mode===true
-    ?new Date(task.interval_offset_seconds==null?now+period:(Math.floor((now-phase)/period)+1)*period+phase).toISOString()
+    ?new Date(now+10000).toISOString()
     :(task.schedule_mode||'interval')==='interval'
     ?new Date(now).toISOString():nextCalendarSlot(task,now);
   if(next===null && task.schedule_mode!=='after_response')

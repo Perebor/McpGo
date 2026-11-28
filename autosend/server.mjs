@@ -326,8 +326,11 @@ function operation(action,body){
    delete t.watchdog;arm(t);t.manual_once=false;t.safe_retry_count=0;persist();
    // Try the first interval slot promptly, without waiting for the 10s tick.
    // The same scheduler/receipt guards handle the Send, never this handler.
-   if((t.schedule_mode||'interval')==='interval')
-    setImmediate(()=>{void schedulerTick().catch(()=>{});});
+   if((t.schedule_mode||'interval')==='interval'){
+    const check=()=>{void schedulerTick().catch(()=>{});};
+    if(t.next_task_mode===true)setTimeout(check,Math.max(0,Date.parse(t.next_at)-Date.now())).unref();
+    else setImmediate(check);
+   }
    return {task:t};
   }
   case 'pause':{

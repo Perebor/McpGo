@@ -130,7 +130,7 @@
 | `autosend/chat-handoff.mjs` | 148 | `58b8233388e8cd56` |
 | `autosend/chat-state.mjs` | 115 | `5ebff06a80cad2c4` |
 | `autosend/conversation-fsm.mjs` | 87 | `d5fda61b6cf3d7fb` |
-| `autosend/core.mjs` | 317 | `3c58e350091001d2` |
+| `autosend/core.mjs` | 316 | `e794954bbdeb9243` |
 | `autosend/delivery.mjs` | 591 | `abf1b953158c873e` |
 | `autosend/extension-diagnostic.mjs` | 18 | `02bb6b18401b7f62` |
 | `autosend/force-remove.mjs` | 60 | `634160d46589fcb8` |
@@ -143,7 +143,7 @@
 | `autosend/preview-check.mjs` | 80 | `d0181e58cf7ef9e4` |
 | `autosend/reconciliation.mjs` | 166 | `0476f93271a06880` |
 | `autosend/schedule.mjs` | 146 | `04445c15bf9cea3d` |
-| `autosend/server.mjs` | 807 | `a9d6422c9faf36dd` |
+| `autosend/server.mjs` | 810 | `57b9620e665846ac` |
 | `autosend/simulated-browser.mjs` | 172 | `de94c11634d4d9c0` |
 | `autosend/smart-continuation.mjs` | 35 | `4bc9841d3367a1df` |
 | `autosend/smart-v2-browser.mjs` | 82 | `3701df89aa1b5d19` |
@@ -169,7 +169,7 @@
 | `autosend/tests/mcp03-recovery.test.mjs` | 89 | `cd1cf43fe20749eb` |
 | `autosend/tests/model-use-ledger.test.mjs` | 96 | `93af96468d863f3c` |
 | `autosend/tests/mutation-guard.test.mjs` | 62 | `01f940841ac5132f` |
-| `autosend/tests/next-task.test.mjs` | 82 | `e966bbd9ff0527ef` |
+| `autosend/tests/next-task.test.mjs` | 101 | `d3c899471ebc60f5` |
 | `autosend/tests/no-tab-creation.test.mjs` | 18 | `96c1c6773034c1f4` |
 | `autosend/tests/preview-check.test.mjs` | 71 | `9303b2d1fe909246` |
 | `autosend/tests/reconciliation.test.mjs` | 245 | `b57ff6f7eb74987d` |

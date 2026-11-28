@@ -54,13 +54,13 @@ test('next task is sent once with exact durable outbound text and marker',async(
  assert.notEqual(receipt.outboundMessage,config.message);
 });
 
-test('next-task dispatch needs explicit tab approval and starts on the zero-phase grid',async()=>{
+test('next-task dispatch needs explicit tab approval and first check is due ten seconds after Start',async()=>{
  const {mayAutoDispatch}=await import('../tab-approval.mjs');
  const {arm}=await import('../core.mjs');
  const t=newTask(config);
  assert.equal(mayAutoDispatch(t,false),false);assert.equal(mayAutoDispatch(t,true),true);
  arm(t,Date.parse('2026-11-28T15:02:30Z'));
- assert.equal(t.next_at,'2026-11-28T15:10:00.000Z');
+ assert.equal(t.next_at,'2026-11-28T15:02:40.000Z');
 });
 test('next-task mode never overwrites a foreign draft',async()=>{
  const chat=fixture('Done.\nСледующая задача: Verify MCP-03.');
@@ -79,4 +79,23 @@ test('a changed next-task answer at the guarded click is rejected',async()=>{
  };
  const r=await deliverViaPlaywright(newTask(config),async()=> 'autosend:00000000-0000-4000-8000-000000000003',{client:mcp,wait:noWait});
  assert.equal(r.status,'refused');assert.equal(r.code,'ASSISTANT_CHANGED');assert.equal(chat.clicks,0);
+});
+test('five-minute next-task first check is delayed ten seconds even near a grid boundary',async()=>{
+ const {arm,dueTasks}=await import('../core.mjs');
+ const t=newTask({...config,interval_seconds:300});
+ const now=Date.parse('2026-11-28T15:04:55Z');
+ arm(t,now);
+ assert.equal(t.next_at,'2026-11-28T15:05:05.000Z');
+ assert.equal(dueTasks({tasks:[t]},now+9999).length,0);
+ assert.equal(dueTasks({tasks:[t]},now+10000).length,1);
+});
+test('normal interval task still arms immediately, next-task recurring grid remains unchanged',async()=>{
+ const {arm}=await import('../core.mjs');
+ const {nextAfterRun}=await import('../schedule.mjs');
+ const now=Date.parse('2026-11-28T15:02:30Z');
+ const regular=newTask({...config,next_task_mode:false,interval_seconds:300});
+ arm(regular,now);assert.equal(regular.next_at,new Date(now).toISOString());
+ const t=newTask({...config,interval_seconds:300});
+ t.active_scheduled_at='2026-11-28T15:05:00.000Z';
+ assert.equal(nextAfterRun(t,Date.parse('2026-11-28T15:05:15Z')),'2026-11-28T15:10:00.000Z');
 });
