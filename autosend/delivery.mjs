@@ -1,7 +1,7 @@
 import {fingerprint,combinedEvidence} from './reconciliation.mjs';
 import {autosendMcp,ExtensionMcpClient} from './browser-client.mjs';
 import {classifyChatState,sameReadySnapshot,STABLE_READY_INTERVAL_MS,safeEvidence} from './chat-state.mjs';
-import {buildGuardedClick,parseGuardedResult} from './guarded-send.mjs';
+import {buildGuardedClick,parseGuardedResult,readReplyIdentity} from './guarded-send.mjs';
 import {buildEventWait} from './browser-events.mjs';
 import {probeStreamInPage,streamBusy,streamReady} from './stream-monitor.mjs';
 import {sameChatGPTConversation} from '../playwright/chatgpt-url.mjs';
@@ -96,26 +96,9 @@ export const pageInspection=`() => {
    return text.length>0 && text.length<=220 && interruptionPattern.test(text);
   })
  );
- const responseText=[...document.querySelectorAll('[data-message-author-role="assistant"],[data-testid="conversation-turn"]')]
-  .filter(el=>!el.closest?.('[data-message-author-role="user"],[class~="bg-user-message"]'))
-  .at(-1)?.innerText||'';
-
- // ChatGPT's current UI no longer provides data-message-author-role or
- // conversation-turn for every message. The bg-user-message token identifies
- // the actual user bubble (one per message), unlike nested group/user-message
- // wrappers (two per message). Never count main text or assistant echoes here.
- const legacyUsers=[...document.querySelectorAll('[data-message-author-role="user"]')];
- const modernUsers=[...document.querySelectorAll('[class~="bg-user-message"]')];
- // Extra explicit user-author markers, never count assistant/main text.
- const testidUsers=[...document.querySelectorAll('[data-testid="user-message"]')];
- const users=legacyUsers.length?legacyUsers:modernUsers.length?modernUsers:testidUsers;
- const assistants=[...document.querySelectorAll('[data-message-author-role="assistant"]')];
- const latestAssistant=assistants.filter(vis).at(-1),latestUser=users.at(-1);
- const latestAssistantAfterUser=!!(latestAssistant&&latestUser&&
-   (latestAssistant.compareDocumentPosition?.(latestUser)&2));
- const latestAssistantId=latestAssistant?.getAttribute?.('data-message-id')||
-   latestAssistant?.closest?.('[data-message-id]')?.getAttribute?.('data-message-id')||'';
- const latestAssistantTail=latestAssistantAfterUser?(latestAssistant.innerText||latestAssistant.textContent||'').trim().slice(-2000):'';
+ const identity=(${readReplyIdentity.toString()})(document,vis);
+ const {users,assistantCount,latestAssistantAfterUser,latestAssistantId,latestAssistantTail}=identity;
+ const responseText=identity.responseText;
  const turns=[...document.querySelectorAll('[data-testid="conversation-turn"],[data-message-id],[data-message-author-role],main article')];
  const send=[...document.querySelectorAll('[data-testid="send-button"]')].filter(vis);
  const main=document.querySelector('main');
@@ -126,10 +109,10 @@ export const pageInspection=`() => {
   editorSelector:editor?.id==='prompt-textarea'?'#prompt-textarea':'[contenteditable="true"][role="textbox"]',
   sendCount:sendButtons.length,sendEnabled:sendButtons.length===1&&!sendButtons[0].disabled&&sendButtons[0].getAttribute('aria-disabled')!=='true',
   sendSelector:sendButtons.length===1?(sendButtons[0].getAttribute('data-testid')==='send-button'?'[data-testid="send-button"]':'button[aria-label="'+sendButtons[0].getAttribute('aria-label')+'"]'):null,
-  turnCount:turns.length,genericTitle,latestAssistantAfterUser,latestAssistantId,latestAssistantTail,
-  stop,busyText,connectionInterrupted,continuationAvailable:continuationButtons.length>0,progressText:responseText.slice(-1500),userCount:users.length,assistantCount:assistants.length,
+  turnCount:Math.max(turns.length,identity.modernTurnCount),genericTitle,latestAssistantAfterUser,latestAssistantId,latestAssistantTail,
+  stop,busyText,connectionInterrupted,continuationAvailable:continuationButtons.length>0,progressText:responseText.slice(-1500),userCount:users.length,assistantCount,
   lastUserText:users.length?(users.at(-1).innerText||users.at(-1).textContent||'').trim():null,
-  lastUserId:users.length?(users.at(-1).getAttribute?.('data-message-id')||users.at(-1).closest?.('[data-message-id]')?.getAttribute?.('data-message-id')||null):null,
+  lastUserId:identity.lastUserId,
   lastUserTexts:users.slice(-2).map(e=>(e.innerText||e.textContent||'').trim()),
   assistantRevision:observation?.revision??null,
   lastAssistantMutationAt:observation?.lastChangedAt??null,

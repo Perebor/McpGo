@@ -131,12 +131,12 @@
 | `autosend/chat-state.mjs` | 115 | `5ebff06a80cad2c4` |
 | `autosend/conversation-fsm.mjs` | 87 | `d5fda61b6cf3d7fb` |
 | `autosend/core.mjs` | 316 | `e794954bbdeb9243` |
-| `autosend/delivery.mjs` | 605 | `d659355beb411e88` |
+| `autosend/delivery.mjs` | 588 | `f0f084242ba16008` |
 | `autosend/extension-diagnostic.mjs` | 18 | `02bb6b18401b7f62` |
 | `autosend/force-remove.mjs` | 60 | `634160d46589fcb8` |
 | `autosend/github-ci-evidence.mjs` | 137 | `d48f96bd93609337` |
 | `autosend/github-work-adapter.mjs` | 152 | `48db0038c4c64409` |
-| `autosend/guarded-send.mjs` | 139 | `9925e61011c47fe2` |
+| `autosend/guarded-send.mjs` | 196 | `bb23cae344db5775` |
 | `autosend/handoff-coordinator.mjs` | 223 | `d2f0d093ff6f0bd6` |
 | `autosend/model-use-ledger.mjs` | 248 | `e0f62445411e86bf` |
 | `autosend/persistent-tabs.mjs` | 119 | `46892a26b2ea6551` |
@@ -168,6 +168,7 @@
 | `autosend/tests/mcp03-generation-race.test.mjs` | 115 | `a880b7a2bab21a65` |
 | `autosend/tests/mcp03-recovery.test.mjs` | 188 | `32d1995ff45decdc` |
 | `autosend/tests/model-use-ledger.test.mjs` | 96 | `93af96468d863f3c` |
+| `autosend/tests/modern-reply.test.mjs` | 62 | `f60084c22fab412c` |
 | `autosend/tests/mutation-guard.test.mjs` | 62 | `01f940841ac5132f` |
 | `autosend/tests/next-task.test.mjs` | 115 | `0deb58139a4c357b` |
 | `autosend/tests/no-tab-creation.test.mjs` | 18 | `96c1c6773034c1f4` |
@@ -305,6 +306,6 @@
 | `windows/tests/updates.test.cjs` | 73 | `5944c567cb741ed7` |
 | `windows/verify-build.py` | 118 | `7d88de9161dfedfe` |
 
-Всего файлов в выбранном source-only срезе: **298**.
+Всего файлов в выбранном source-only срезе: **299**.
 
 Важно: отсутствие файла в этом инвентаре не доказывает отсутствие выполняемого кода где-либо на диске. Исторические или генерируемые компоненты намеренно исключены; для публичного исходного архива требуется отдельный полный аудит tree.
