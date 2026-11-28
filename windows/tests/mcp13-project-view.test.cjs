@@ -25,7 +25,7 @@ test('MCP-13 front card prioritizes project/chat/state/verified result/next step
  assert.equal(JSON.stringify(v).includes('600'),false);
 });
 test('MCP-13 queued, busy and ambiguous outcomes cannot offer a second Send',()=>{
- const waiting=presentProject(task({status:'scheduled',enabled:true}));
+ const waiting=presentProject(task({status:'scheduled',enabled:true,browserConfirmed:true}),{browserBackendReachable:true,extensionTransportConnected:true});
  assert.equal(waiting.primaryAction,'pause');
  assert.match(waiting.next,/результат|ответ/i);
  const unknown=presentProject(task({status:'unknown',enabled:false}));
@@ -146,4 +146,29 @@ test('MCP-13 renderer does not expose a hidden Start action in diagnostics when 
   assert.equal(names.includes('Включить'),false,why);
   assert.equal(names.includes('Удалить принудительно'),true,why);
  }
+});
+
+test('MCP-13 enabled schedule without exact tab approval is waiting, not working',()=>{
+ const t=task({status:'scheduled',enabled:true,browserConfirmed:false,next_task_mode:true});
+ const status={browserBackendReachable:true,extensionTransportConnected:true,extensionConnected:false};
+ const v=presentProject(t,status);
+ assert.equal(v.state,'Ожидает вкладку');
+ assert.match(v.next,/Проверить без отправки/);
+ assert.match(v.reason,/вкладка.*не подтверждена/i);
+ assert.equal(v.primaryAction,'pause');
+ assert.equal(v.primaryDisabled,false);
+});
+test('MCP-13 enabled schedule reports disconnected transport without claiming work',()=>{
+ const t=task({status:'scheduled',enabled:true,browserConfirmed:true});
+ const v=presentProject(t,{browserBackendReachable:true,extensionTransportConnected:false});
+ assert.equal(v.state,'Ожидает Chrome');
+ assert.match(v.reason,/расширени/i);
+ assert.equal(v.primaryAction,'pause');
+});
+test('MCP-13 enabled schedule with approved tab and healthy transport waits for next-task marker',()=>{
+ const t=task({status:'scheduled',enabled:true,browserConfirmed:true,next_task_mode:true});
+ const v=presentProject(t,{browserBackendReachable:true,extensionTransportConnected:true});
+ assert.equal(v.state,'Ожидает запуска');
+ assert.match(v.next,/Следующая задача/);
+ assert.equal(v.primaryAction,'pause');
 });

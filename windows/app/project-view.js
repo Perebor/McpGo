@@ -33,7 +33,7 @@
     typeof task.smart_v2_project==='string'&&task.smart_v2_project.trim()?
       task.smart_v2_project.trim():chat||'Проект без названия';
   const title=label.slice(0,100);
-  const state=readableStatus(task);
+  let state=readableStatus(task);
   let primaryAction=null,primaryLabel='Ожидаем',primaryDisabled=true;
   let next='Сверьте состояние задания',reason='Состояние не подтверждено';
   const receiptPending=!!task.verification||!!task.active_slot_id||!!task.smart_v2_pending_action||
@@ -53,8 +53,22 @@
    reason='Проверка ещё не завершена';
   }else if(task.status==='scheduled'&&task.enabled===true){
    primaryAction='pause';primaryLabel='Пауза';primaryDisabled=false;
-   next='Ожидаем ответ ChatGPT или подтверждённый результат работы';
-   reason='Ожидание результата работы';
+   const browserDown=serviceStatus.browserBackendReachable===false;
+   const extensionDown=Object.hasOwn(serviceStatus,'extensionTransportConnected')?
+    serviceStatus.extensionTransportConnected!==true:serviceStatus.extensionConnected===false;
+   if(browserDown||extensionDown){
+    state='Ожидает Chrome';
+    next=browserDown?'Восстановите подключение локального браузера':'Проверьте подключение расширения кнопкой выше';
+    reason=browserDown?'Браузер недоступен, отправка невозможна':'Не получено подтверждение соединения с расширением Chrome';
+   }else if(task.browserConfirmed!==true){
+    state='Ожидает вкладку';
+    next='Подтвердите точную вкладку кнопкой «Проверить без отправки»';
+    reason='Вкладка этого чата ещё не подтверждена; отправка запрещена';
+   }else{
+    state='Ожидает запуска';
+    next=task.next_task_mode===true?'Ожидаем очередной слот и завершённый ответ со строкой «Следующая задача:»':'Ожидаем ответ ChatGPT или подтверждённый результат работы';
+    reason=task.next_task_mode===true?'Ожидание следующего допустимого запуска':'Ожидание результата работы';
+   }
   }else if(task.status==='paused'&&task.enabled!==true){
    const browserDown=serviceStatus.browserBackendReachable===false;
    const freshProbe=Object.hasOwn(serviceStatus,'extensionTransportConnected');
