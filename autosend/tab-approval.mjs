@@ -21,6 +21,7 @@ export function mayAutoObserve(task,approved){
  return true;
 }
 export function mayAutoDispatch(task,approved){
+ if(task?.next_task_mode===true)return approved===true;
  if(task?.schedule_mode==='after_response'&&task?.smart_v2===true&&task?.smart_result_gate===true)
   return task.manual_once===true||approved===true;
  return true;

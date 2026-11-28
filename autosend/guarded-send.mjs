@@ -58,7 +58,16 @@ export function guardedClickInPage(cfg) {
  const legacy=[...document.querySelectorAll('[data-message-author-role="user"]')];
  const modern=[...document.querySelectorAll('[class~="bg-user-message"]')];
  const testids=[...document.querySelectorAll('[data-testid="user-message"]')];
- const count=(legacy.length?legacy:modern.length?modern:testids).length;
+ const userNodes=legacy.length?legacy:modern.length?modern:testids;
+ const count=userNodes.length;
+ if(cfg.nextTaskAnchor){
+  const u=userNodes.at(-1),a=[...document.querySelectorAll('[data-message-author-role="assistant"]')].filter(visible).at(-1);
+  const mid=e=>e?.getAttribute?.('data-message-id')||e?.closest?.('[data-message-id]')?.getAttribute?.('data-message-id')||'';
+  if(!a||!u||!(a.compareDocumentPosition?.(u)&2)||mid(a)!==cfg.nextTaskAnchor.assistantId||
+     mid(u)!==cfg.nextTaskAnchor.userId||
+     (a.innerText||a.textContent||'').trim().slice(-2000)!==cfg.nextTaskAnchor.tail)
+   return refuse('ASSISTANT_CHANGED');
+ }
  if(count!==cfg.baselineUserCount)return refuse('USER_MESSAGES_CHANGED');
  const buttons=[...document.querySelectorAll(
    '[data-testid="send-button"],button[aria-label="Send prompt"],button[aria-label="Send message"],button[aria-label="Send"],button[aria-label="Отправить"],button[aria-label="Отправить сообщение"]'
@@ -79,7 +88,7 @@ export function guardedClickInPage(cfg) {
 
 export function buildGuardedClick({url,message,editorSelector,sendSelector,
                                    baselineUserCount,assistantRevision,actionId,
-                                   requireStreamStatus=false,streamSequence=null}) {
+                                   requireStreamStatus=false,streamSequence=null,nextTaskAnchor=null}) {
  const conversationKey=chatGPTConversationKey(url);
  if(!conversationKey)throw Error('INVALID_GUARDED_CHAT_URL');
  if(typeof message!=='string'||!message.trim()||message.length>8000)
@@ -94,6 +103,13 @@ export function buildGuardedClick({url,message,editorSelector,sendSelector,
    baselineUserCount,assistantRevision:Number.isInteger(assistantRevision)?assistantRevision:null,
    actionId,streamSequence:Number.isInteger(streamSequence)?streamSequence:null,
    serverConfirmedComplete:false};
+ if(nextTaskAnchor){
+  const validId=x=>typeof x==='string'&&/^[a-zA-Z0-9_-]{1,160}$/.test(x);
+  if(!validId(nextTaskAnchor.assistantId)||!validId(nextTaskAnchor.userId)||
+     typeof nextTaskAnchor.tail!=='string'||nextTaskAnchor.tail.length>2000)
+   throw Error('INVALID_NEXT_TASK_ANCHOR');
+  config.nextTaskAnchor={assistantId:nextTaskAnchor.assistantId,userId:nextTaskAnchor.userId,tail:nextTaskAnchor.tail};
+ }
  // Offline simulations do not have the private ChatGPT endpoint. The real
  // delivery path uses this verification and refuses uncertain status.
  if(!requireStreamStatus)

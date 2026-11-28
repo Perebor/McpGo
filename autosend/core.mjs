@@ -48,7 +48,12 @@ export function validateInput(body){
   const projectLabel=String(body.project_label||'').trim();
   if(projectLabel.length>64||(guided&&!projectLabel))
     throw Error('Укажи название проекта до 64 символов.');
+  if(body.next_task_mode!=null&&typeof body.next_task_mode!=='boolean')throw Error('INVALID_NEXT_TASK_MODE');
+  const nextTaskMode=body.next_task_mode===true;
+  if(nextTaskMode&&(schedule.schedule_mode!=='interval'||!/^https:\/\/chatgpt\.com\/g\/g-p-[a-f0-9]{32}-mcpgo\/c\//.test(url)))
+    throw Error('NEXT_TASK_MODE_REQUIRES_MCPGO_INTERVAL');
   return {url,message:body.message,interval_seconds:seconds,...schedule,
+    ...(nextTaskMode?{next_task_mode:true}:{}),
     interval_offset_seconds:phase,project_label:projectLabel||null,guided_first_run:guided};
 }
 // Optional phase in seconds on the UTC interval grid; null preserves legacy cadence.
@@ -209,7 +214,10 @@ export function arm(task,now=Date.now()) {
   if(task.handoff_requires_owner_reconfigure)throw Error('Chat handoff awaits owner approval and browser verification.');
   // Enabling an interval schedule arms the first attempt immediately.
   // Subsequent attempts still use the configured cadence and safety checks.
-  const next=(task.schedule_mode||'interval')==='interval'
+  const period=task.interval_seconds*1000,phase=(task.interval_offset_seconds??0)*1000;
+  const next=task.next_task_mode===true
+    ?new Date(task.interval_offset_seconds==null?now+period:(Math.floor((now-phase)/period)+1)*period+phase).toISOString()
+    :(task.schedule_mode||'interval')==='interval'
     ?new Date(now).toISOString():nextCalendarSlot(task,now);
   if(next===null && task.schedule_mode!=='after_response')
     throw Error('В расписании нет будущих запусков. Проверь дату и время.');

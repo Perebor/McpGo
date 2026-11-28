@@ -53,7 +53,7 @@
 | `terminal/interactive_runtime.cjs` | 162 | `e8b1bf2a9c8c1d6b` |
 | `terminal/job_runtime.js` | 375 | `1c35a81ead3b543d` |
 | `terminal/job_worker.js` | 177 | `a415ca0b0aff654c` |
-| `terminal/platform.js` | 45 | `7a03c4f54fc0e138` |
+| `terminal/platform.js` | 45 | `5d78a5be96f3df54` |
 | `terminal/pty_worker.py` | 101 | `b0c583da2e789dae` |
 | `terminal/pty_worker_win.js` | 58 | `45071928b97e3cfc` |
 | `terminal/resource_locks.js` | 115 | `b6321dc0cb7c7188` |
@@ -65,7 +65,7 @@
 | `terminal/tests/conpty-worker.test.cjs` | 39 | `aea67d8edb2e59ca` |
 | `terminal/tests/files-tools.test.cjs` | 53 | `8ebf6b8ca740aaad` |
 | `terminal/tests/job-runtime.test.cjs` | 169 | `c9186d06e9a7c7c5` |
-| `terminal/tests/platform.test.cjs` | 44 | `640becf3dc739b69` |
+| `terminal/tests/platform.test.cjs` | 50 | `51e7ae7de53d2679` |
 | `terminal/tests/resource-locks.test.cjs` | 47 | `183d0b37ff502f1c` |
 | `terminal/tests/resource-policy.test.cjs` | 27 | `ff465931e3fb420c` |
 | `terminal/tests/stateless-mcp.test.mjs` | 241 | `ff895759e6dca770` |
@@ -130,27 +130,27 @@
 | `autosend/chat-handoff.mjs` | 148 | `58b8233388e8cd56` |
 | `autosend/chat-state.mjs` | 115 | `5ebff06a80cad2c4` |
 | `autosend/conversation-fsm.mjs` | 87 | `d5fda61b6cf3d7fb` |
-| `autosend/core.mjs` | 309 | `fd9374af31e2fcbb` |
-| `autosend/delivery.mjs` | 546 | `fc473176531e955b` |
+| `autosend/core.mjs` | 317 | `3c58e350091001d2` |
+| `autosend/delivery.mjs` | 591 | `abf1b953158c873e` |
 | `autosend/extension-diagnostic.mjs` | 18 | `02bb6b18401b7f62` |
 | `autosend/force-remove.mjs` | 60 | `634160d46589fcb8` |
 | `autosend/github-ci-evidence.mjs` | 137 | `d48f96bd93609337` |
 | `autosend/github-work-adapter.mjs` | 152 | `48db0038c4c64409` |
-| `autosend/guarded-send.mjs` | 123 | `752111ef90ae8dc7` |
+| `autosend/guarded-send.mjs` | 139 | `9925e61011c47fe2` |
 | `autosend/handoff-coordinator.mjs` | 223 | `d2f0d093ff6f0bd6` |
 | `autosend/model-use-ledger.mjs` | 248 | `e0f62445411e86bf` |
 | `autosend/persistent-tabs.mjs` | 119 | `46892a26b2ea6551` |
 | `autosend/preview-check.mjs` | 80 | `d0181e58cf7ef9e4` |
 | `autosend/reconciliation.mjs` | 166 | `0476f93271a06880` |
 | `autosend/schedule.mjs` | 146 | `04445c15bf9cea3d` |
-| `autosend/server.mjs` | 789 | `5578681a8884c70b` |
+| `autosend/server.mjs` | 807 | `a9d6422c9faf36dd` |
 | `autosend/simulated-browser.mjs` | 172 | `de94c11634d4d9c0` |
 | `autosend/smart-continuation.mjs` | 35 | `4bc9841d3367a1df` |
 | `autosend/smart-v2-browser.mjs` | 82 | `3701df89aa1b5d19` |
 | `autosend/smart-v2.mjs` | 137 | `e7766ef73db7cb8d` |
 | `autosend/smart-work-ready.mjs` | 139 | `cae208ad1461be09` |
 | `autosend/stream-monitor.mjs` | 116 | `b41018a8725922c3` |
-| `autosend/tab-approval.mjs` | 27 | `449aa5e5d03454e7` |
+| `autosend/tab-approval.mjs` | 28 | `af3ab566e3d3dcca` |
 | `autosend/tests/browser-client.test.mjs` | 88 | `8cef8efd7612d2ae` |
 | `autosend/tests/browser-health.test.mjs` | 22 | `f54e3247a314b24f` |
 | `autosend/tests/chat-handoff.test.mjs` | 140 | `824e3e7a9b2faaf0` |
@@ -169,6 +169,7 @@
 | `autosend/tests/mcp03-recovery.test.mjs` | 89 | `cd1cf43fe20749eb` |
 | `autosend/tests/model-use-ledger.test.mjs` | 96 | `93af96468d863f3c` |
 | `autosend/tests/mutation-guard.test.mjs` | 62 | `01f940841ac5132f` |
+| `autosend/tests/next-task.test.mjs` | 82 | `e966bbd9ff0527ef` |
 | `autosend/tests/no-tab-creation.test.mjs` | 18 | `96c1c6773034c1f4` |
 | `autosend/tests/preview-check.test.mjs` | 71 | `9303b2d1fe909246` |
 | `autosend/tests/reconciliation.test.mjs` | 245 | `b57ff6f7eb74987d` |
@@ -249,7 +250,7 @@
 | `windows/app/onboarding.cjs` | 63 | `bc4191e562a54379` |
 | `windows/app/preload.cjs` | 33 | `964342a9f7cef15d` |
 | `windows/app/project-view.js` | 92 | `6579c8aca1ad5df8` |
-| `windows/app/renderer.js` | 882 | `54c4acea8c0ed5d4` |
+| `windows/app/renderer.js` | 882 | `4eaa48dcb15dcfb1` |
 | `windows/app/runtime.cjs` | 574 | `31dbba1599c44273` |
 | `windows/app/settings.cjs` | 129 | `b3872286f24021ff` |
 | `windows/app/skills.cjs` | 21 | `92cadd2cdc79f687` |
@@ -302,6 +303,6 @@
 | `windows/tests/updates.test.cjs` | 73 | `5944c567cb741ed7` |
 | `windows/verify-build.py` | 118 | `7d88de9161dfedfe` |
 
-Всего файлов в выбранном source-only срезе: **295**.
+Всего файлов в выбранном source-only срезе: **296**.
 
 Важно: отсутствие файла в этом инвентаре не доказывает отсутствие выполняемого кода где-либо на диске. Исторические или генерируемые компоненты намеренно исключены; для публичного исходного архива требуется отдельный полный аудит tree.

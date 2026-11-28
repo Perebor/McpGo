@@ -716,7 +716,7 @@ async function refreshTasks(){
     ...(t.project_label?['Чат: '+t.url]:[]),
     'Статус: '+t.status+'; '+(t.enabled?'Включено':'Выключено'),
     autosendTabHealth(status,t),
-    String(t.message||'').slice(0,150),
+    (t.next_task_mode?'Режим: следующая задача из завершённого ответа; проверка занятости ~60 сек.':String(t.message||'').slice(0,150)),
     (t.schedule_mode==='after_response'?
      'Режим: по результату; '+(t.manual_once?'начальный запуск поставлен в очередь':
       !t.smart_v2_last_action?'ожидается первый запуск':'ожидается подтверждённый результат')+

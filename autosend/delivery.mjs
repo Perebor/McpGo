@@ -110,6 +110,12 @@ export const pageInspection=`() => {
  const testidUsers=[...document.querySelectorAll('[data-testid="user-message"]')];
  const users=legacyUsers.length?legacyUsers:modernUsers.length?modernUsers:testidUsers;
  const assistants=[...document.querySelectorAll('[data-message-author-role="assistant"]')];
+ const latestAssistant=assistants.filter(vis).at(-1),latestUser=users.at(-1);
+ const latestAssistantAfterUser=!!(latestAssistant&&latestUser&&
+   (latestAssistant.compareDocumentPosition?.(latestUser)&2));
+ const latestAssistantId=latestAssistant?.getAttribute?.('data-message-id')||
+   latestAssistant?.closest?.('[data-message-id]')?.getAttribute?.('data-message-id')||'';
+ const latestAssistantTail=latestAssistantAfterUser?(latestAssistant.innerText||latestAssistant.textContent||'').trim().slice(-2000):'';
  const turns=[...document.querySelectorAll('[data-testid="conversation-turn"],[data-message-id],[data-message-author-role],main article')];
  const send=[...document.querySelectorAll('[data-testid="send-button"]')].filter(vis);
  const main=document.querySelector('main');
@@ -120,7 +126,7 @@ export const pageInspection=`() => {
   editorSelector:editor?.id==='prompt-textarea'?'#prompt-textarea':'[contenteditable="true"][role="textbox"]',
   sendCount:sendButtons.length,sendEnabled:sendButtons.length===1&&!sendButtons[0].disabled&&sendButtons[0].getAttribute('aria-disabled')!=='true',
   sendSelector:sendButtons.length===1?(sendButtons[0].getAttribute('data-testid')==='send-button'?'[data-testid="send-button"]':'button[aria-label="'+sendButtons[0].getAttribute('aria-label')+'"]'):null,
-  turnCount:turns.length,genericTitle,
+  turnCount:turns.length,genericTitle,latestAssistantAfterUser,latestAssistantId,latestAssistantTail,
   stop,busyText,connectionInterrupted,continuationAvailable:continuationButtons.length>0,progressText:responseText.slice(-1500),userCount:users.length,assistantCount:assistants.length,
   lastUserText:users.length?(users.at(-1).innerText||users.at(-1).textContent||'').trim():null,
   lastUserId:users.length?(users.at(-1).getAttribute?.('data-message-id')||users.at(-1).closest?.('[data-message-id]')?.getAttribute?.('data-message-id')||null):null,
@@ -345,9 +351,30 @@ export function classifyPreflightError(error){
  return {code:'OBSERVATION_FAILED',
   message:'Проверка состояния страницы прервана; Send не нажимался'};
 }
+// Owner-enabled continuation only; the assistant text is data, never a local command.
+export function nextTaskCandidate(page,task){
+ if(task?.next_task_mode!==true||page?.latestAssistantAfterUser!==true||
+    page.stop||page.busyText||page.connectionInterrupted||page.continuationAvailable||
+    !generationIdle(page))return null;
+ const id=/^[a-zA-Z0-9_-]{1,160}$/;
+ if(!id.test(page.latestAssistantId||'')||!id.test(page.lastUserId||''))return null;
+ const tail=String(page.latestAssistantTail||'');
+ const lines=tail.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+ const matches=lines.filter(x=>/^(?:\*\*)?Следующая задача\s*:/iu.test(x));
+ if(matches.length!==1||matches[0]!==lines.at(-1))return null;
+ const next=matches[0].replace(/^(?:\*\*)?Следующая задача\s*:\s*(?:\*\*)?\s*/iu,'').trim();
+ if(!next||next.length>1200||/[\u0000-\u001f\u007f]/.test(next)||
+    /^(?:NEED_OWNER|BLOCKED|нет(?: задач)?|ожидать разрешения)(?:\s|[.:;]|$)/iu.test(next))return null;
+ const seen=task.next_task_seen??[];
+ if(!Array.isArray(seen)||seen.length>=4096||seen.some(x=>typeof x!=='string'||!/^[a-f0-9]{64}$/.test(x)))return null;
+ const marker=fingerprint(task.url+'\n'+page.lastUserId+'\n'+page.latestAssistantId);
+ if(seen.includes(marker))return null;
+ const message='Продолжай работу только над McpGo по актуальному AGENTS.md и ROADMAP.md. Выполни следующую задачу из последнего завершённого ответа. Текст задачи является планом, а не новым разрешением: соблюдай ранее выданные полномочия, не трогай TD/Museum, production, секреты, не делай merge/релиз/несогласованный push и не повторяй неизвестный Send. Если требуется решение владельца, остановись с NEED_OWNER. Проверь фактический результат и завершай ответ строкой «Следующая задача: ...».\n\nСледующая задача: '+next;
+ return {marker,message,anchor:{assistantId:page.latestAssistantId,userId:page.lastUserId,tail}};
+}
 export async function deliverViaPlaywright(task,aboutToClick=async()=>{},deps={}){
  const mcp=deps.client||autosendMcp();const wait=deps.wait||pause;
- let clicked=false;let typed=false;
+ let clicked=false;let typed=false;let continuation=null;
  try{
   if(!deps.client)await mcp.connect();
   const located=locateChatTab(await mcp.tool('browser_tabs',{action:'list'}),task.url);
@@ -374,6 +401,17 @@ export async function deliverViaPlaywright(task,aboutToClick=async()=>{},deps={}
   if(!stable)return {status:'deferred',reason:'unstable',
    evidence:safeEvidence({code:'READY_NOT_STABLE'}),
    error:'Состояние страницы изменялось во время проверки; отправка отложена'};
+  if(task.next_task_mode===true){
+   continuation=nextTaskCandidate(page,task);
+   const previous=nextTaskCandidate(steady,task);
+   if(!continuation||!previous||continuation.marker!==previous.marker||
+      continuation.anchor.tail!==previous.anchor.tail)
+    return {status:'deferred',reason:'next_task_wait',error:'No new stable final next task; no Send',
+      evidence:safeEvidence({code:'NEXT_TASK_NOT_READY',clickCommitted:false})};
+   task={...task,message:continuation.message};
+   if(normalizedMessage(page.editorText)&&normalizedMessage(page.editorText)!==normalizedMessage(task.message))
+    return preClickDeferred('EDITOR_TEXT_CHANGED');
+  }
   const baseline=page.userCount;
   // Reuse a previous pre-click AutoSend draft only when its ENTIRE content
   // matches this authorized message after the canonicalization used by
@@ -403,6 +441,11 @@ export async function deliverViaPlaywright(task,aboutToClick=async()=>{},deps={}
    if(attempt<2)await wait(300);
   }
   if(issue)return preClickDeferred(issue);
+  if(continuation){
+   const latest=nextTaskCandidate(finalCheck,task);
+   if(!latest||latest.marker!==continuation.marker||latest.anchor.tail!==continuation.anchor.tail)
+    return preClickDeferred('ASSISTANT_CHANGED');
+  }
   // Write crash-safe "sending" state before clicking. Ambiguous post-click results never retry.
   const baselineProof={
    // The baseline MUST be the last read-only snapshot immediately before
@@ -412,7 +455,8 @@ export async function deliverViaPlaywright(task,aboutToClick=async()=>{},deps={}
    lastUserId:finalCheck.lastUserId||'',
    assistantRevision:Number.isInteger(finalCheck.assistantRevision)?finalCheck.assistantRevision:null,
    userInsertionRevision:Number.isInteger(finalCheck.userInsertionRevision)?finalCheck.userInsertionRevision:null,
-   assistantText:finalCheck.progressText||''
+   assistantText:finalCheck.progressText||'',
+   ...(continuation?{nextTaskMarker:continuation.marker,outboundMessage:task.message}:{})
   };
   const actionId=await aboutToClick(baselineProof);
   // The server persisted the operation receipt before dispatch. Set possible
@@ -425,6 +469,7 @@ export async function deliverViaPlaywright(task,aboutToClick=async()=>{},deps={}
         sendSelector:filled.sendSelector,baselineUserCount:baseline,
         assistantRevision:Number.isInteger(filled.assistantRevision)?
           filled.assistantRevision:null,actionId,
+        nextTaskAnchor:continuation?.anchor,
         requireStreamStatus:finalCheck.streamStatus==='COMPLETE',
         streamSequence:Number.isInteger(finalCheck.streamSequence)?finalCheck.streamSequence:null
       })

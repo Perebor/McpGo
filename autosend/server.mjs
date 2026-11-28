@@ -222,13 +222,15 @@ function operation(action,body){
   }
   case 'create':{
    const t=newTask(body);
-   if(t.guided_first_run&&db.tasks.some(x=>x.url===t.url))
+   if((t.guided_first_run||t.next_task_mode)&&db.tasks.some(x=>x.url===t.url))
     throw Error('Для этого разговора уже есть задание. Используй существующую карточку, чтобы не создавать дубль.');
    db.tasks.push(t);persist();return {task:t};
   }
   case 'update':{
    const t=find(body.id);assertTaskMutable(t);
-   const updated=validateInput(body);
+   const updated=validateInput({...body,...(t.next_task_mode?{next_task_mode:true}:{})});
+   if(t.next_task_mode&&updated.url!==t.url)throw Error('NEXT_TASK_TARGET_IMMUTABLE');
+   if(t.smart_v2&&updated.next_task_mode)throw Error('NEXT_TASK_SMART_CONFLICT');
    if(t.smart_v2){
     const expectedSlug=t.smart_v2_project==='TD'?'td-astra6':'moi-muzei-istoriia';
     if(!updated.url.includes(expectedSlug))throw Error('Smart V2: нельзя переместить расписание в другой проект.');
@@ -275,6 +277,7 @@ function operation(action,body){
    const t=find(body.id);
    if(workerBusy||hasUnresolvedTask(t))throw Error('Smart V2: операция выполняется или квитанция отправки не подтверждена.');
    if(body.enabled===true){
+    if(t.next_task_mode)throw Error('NEXT_TASK_SMART_CONFLICT');
     const candidate={...t,smart_v2_project:body.project};
     validateSmartConfiguration(candidate);
     if((body.project==='TD'&&!t.url.includes('td-astra6'))||
@@ -634,7 +637,19 @@ async function runScheduled(){
    if(t.force_remove_requested_at)throw Error('AutoSend: владелец отменил задачу до нажатия Send.');
    // Durable identity of the EXACT outbound prompt before the click.
    if(t.smart_v2_pending_action)t.smart_v2_pending_sentinel=outboundSentinel;
-   t.verification=verificationReceipt(baseline);
+   const receipt=verificationReceipt(baseline);
+   if(t.next_task_mode){
+    const marker=baseline.nextTaskMarker,seen=t.next_task_seen??[];
+    if(!Array.isArray(seen)||seen.length>=4096||seen.includes(marker)||
+       !/^[a-f0-9]{64}$/.test(marker||'')||
+       typeof baseline.outboundMessage!=='string'||!baseline.outboundMessage.trim()||
+       baseline.outboundMessage.length>8000)throw Error('NEXT_TASK_RECEIPT_INVALID');
+    // Persist the exact outbound message via the existing encrypted message field.
+    t.message=baseline.outboundMessage;
+    t.next_task_seen=[...seen,marker];
+    receipt.nextTaskMarker=marker;
+   }
+   t.verification=receipt;
    // ID is durable BEFORE click, and the scheduler guards the page click inside a single evaluation.
    // Lost HTTP responses cannot trigger an automatic replay.
    const actionId='autosend:'+crypto.randomUUID();
@@ -655,6 +670,9 @@ async function runScheduled(){
    // this definitive response allows us to retire a reserved operation ID;
    // network errors and ambiguous responses ALWAYS remain in verification.
    const oldActionId=t.verification.actionId;
+   const rejectedMarker=t.verification.nextTaskMarker;
+   if(t.next_task_mode&&rejectedMarker&&Array.isArray(t.next_task_seen)&&t.next_task_seen.at(-1)===rejectedMarker)
+    t.next_task_seen=t.next_task_seen.slice(0,-1);
    t.verification=null;
    t.smart_v2_pending_action=null;
    recordSlot(t,slotId,scheduledAt,'refused');
