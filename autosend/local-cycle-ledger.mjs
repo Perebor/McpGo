@@ -36,6 +36,8 @@ function snapshot(repo){
  if(root!==top||git(root,'remote','get-url','origin').trim()!==REPO)throw Error('McpGo repository scope mismatch');
  if(git(root,'status','--porcelain=v1','-z','--untracked-files=all').length)throw Error('Dirty working tree');
  const branch=git(root,'symbolic-ref','--short','HEAD').trim(),head=git(root,'rev-parse','HEAD').trim();
+ if(git(root,'status','--porcelain=v1','-z','--untracked-files=all').length||
+    git(root,'rev-parse','HEAD').trim()!==head||git(root,'symbolic-ref','--short','HEAD').trim()!==branch)throw Error('Git snapshot changed');
  if(!SHA.test(head)||!branch)throw Error('Invalid HEAD');
  return {root,rootFp:hash(root),branch,head};
 }
@@ -68,13 +70,21 @@ function advanceAuto(db,j,phase){
   throw Error('Automatic checkpoint transition conflict');
 }
 export function beginLocalCycle({repo,ledger,taskId,receiptId,expectedBranch,autoToken}){
- const s=snapshot(repo),db=open(ledger);
+ // Automatic starts must use an immutable snapshot captured before Send.
+ const manual=autoToken?null:snapshot(repo),db=open(ledger);
  try{return transaction(db,()=>{
+  let s=manual,startedAt=now();
+  if(autoToken){
+   const b=db.prepare('SELECT * FROM mcpgo_pre_send_baselines WHERE bound_receipt=? AND task_id=?').get(receiptId,taskId);
+   if(!b||!SHA.test(b.baseline)||b.branch!==expectedBranch||b.root_fp!==hash(fs.realpathSync(repo)))throw Error('Missing matching pre-Send baseline');
+   s={rootFp:b.root_fp,branch:b.branch,head:b.baseline};startedAt=b.captured_at;
+  }
   const job=autoGuard(db,{taskId,receiptId,autoToken,expectedBranch},s,'BEGIN_RUNNING');
   const r=receipt(db,taskId,receiptId);
   const old=db.prepare('SELECT * FROM mcpgo_local_cycles WHERE receipt=?').get(receiptId);
   if(old){if(job)throw Error('Existing checkpoint cannot be claimed automatically');if(old.task_id!==taskId||old.root_fp!==s.rootFp||old.branch!==s.branch||old.baseline!==s.head||old.receipt_fp!==r.event_fingerprint)throw Error('Checkpoint baseline conflict');return publicStart(old)}
-  db.prepare('INSERT INTO mcpgo_local_cycles VALUES(?,?,?,?,?,?,?,?,NULL)').run(receiptId,taskId,r.observed_at,r.event_fingerprint,s.rootFp,s.branch,s.head,now());
+  if(autoToken&&(!Number.isFinite(Date.parse(startedAt))||Date.parse(startedAt)>Date.parse(r.observed_at)||Date.parse(r.observed_at)-Date.parse(startedAt)>600000))throw Error('Invalid pre-Send timing');
+  db.prepare('INSERT INTO mcpgo_local_cycles VALUES(?,?,?,?,?,?,?,?,NULL)').run(receiptId,taskId,r.observed_at,r.event_fingerprint,s.rootFp,s.branch,s.head,startedAt);
   advanceAuto(db,job,'OPEN');
   return publicStart(db.prepare('SELECT * FROM mcpgo_local_cycles WHERE receipt=?').get(receiptId));
  })}finally{db.close()}
@@ -120,7 +130,8 @@ export function completeLocalCycle({repo,ledger,taskId,receiptId,expectedBranch,
    // Git snapshot was checked immediately before this SQLite-only transaction.
    const put=db.prepare('INSERT INTO mcpgo_local_cycle_commits(sha,receipt) VALUES(?,?)');
    for(const sha of credited)put.run(sha,receiptId);
-   const result={...publicStart(c),head:before.head,sourceFiles:new Set(net).size,codeCommits:credited.length,commits:credited,...proof,completedAt:now(),outcome:credited.length?'CODE_AND_TESTS_VERIFIED':autoToken?'NO_CODE_CHANGE':'TEST_ONLY',evidenceSource:'LOCAL_GIT_AND_TEST_TEMPORAL_LINK',providerConfirmedCalls:null};
+   const preSend=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mcpgo_pre_send_baselines'").get()&&db.prepare('SELECT 1 FROM mcpgo_pre_send_baselines WHERE bound_receipt=? AND task_id=? AND baseline=? AND captured_at=?').get(receiptId,taskId,c.baseline,c.started_at);
+   const result={...publicStart(c),baselineTiming:preSend?'BEFORE_SEND':'AFTER_RECEIPT',head:before.head,sourceFiles:new Set(net).size,codeCommits:credited.length,commits:credited,...proof,completedAt:now(),outcome:credited.length?'CODE_AND_TESTS_VERIFIED':autoToken?'NO_CODE_CHANGE':'TEST_ONLY',evidenceSource:'LOCAL_GIT_AND_TEST_TEMPORAL_LINK',providerConfirmedCalls:null};
    db.prepare('UPDATE mcpgo_local_cycles SET result_json=? WHERE receipt=?').run(JSON.stringify(result),receiptId);
    advanceAuto(db,job,'VERIFIED');
    return result;
@@ -151,9 +162,15 @@ export function readLocalProductivity(ledger,taskId){
 if(process.argv[1]&&import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href){
  try{
   const [cmd,ledger,taskId,receiptId,repo,expectedBranch,autoToken]=process.argv.slice(2);
+  if(cmd==='snapshot'){
+   const s=snapshot(ledger);
+   if(s.branch!==taskId)throw Error('Checkpoint branch mismatch');
+   console.log(JSON.stringify({rootFp:s.rootFp,branch:s.branch,head:s.head,capturedAt:now()}));
+  }else{
   if(!['begin','complete','summary','auto-begin','auto-complete'].includes(cmd))throw Error('Usage: begin|complete|summary ledger taskId [receiptId repo]');
   if(cmd.startsWith('auto-')&&(!expectedBranch||!UUID.test(autoToken||'')))throw Error('Missing automatic checkpoint authority');
   const opts={repo,ledger,taskId,receiptId,...(cmd.startsWith('auto-')?{expectedBranch,autoToken}:{})};
   console.log(JSON.stringify(cmd==='summary'?readLocalProductivity(ledger,taskId):cmd.endsWith('begin')?beginLocalCycle(opts):completeLocalCycle(opts)));
+  }
  }catch(e){console.error(String(e.message));process.exitCode=2}
 }

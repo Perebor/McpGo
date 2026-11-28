@@ -84,10 +84,14 @@ function autoFixture(t,options={}){
  const automation=createLocalCycleAutomation({ledger:f.opts.ledger,policy,...options});
  const phase=()=>{const db=new DatabaseSync(f.opts.ledger,{readOnly:true});try{return db.prepare('SELECT phase FROM mcpgo_auto_cycle_jobs WHERE receipt=?').get(f.opts.receiptId)?.phase}finally{db.close()}};
  const until=async expected=>{for(let i=0;i<200;i++){if(phase()===expected)return;await new Promise(r=>setTimeout(r,50))}assert.equal(phase(),expected)};
- return {...f,task,policy,attempt,automation,phase,until};
+ const prepare=async()=>{
+  const slot=crypto.randomBytes(16).toString('hex');assert.equal(await automation.beforeSend(task,slot),true);
+  f.opts.receiptId=f.receipt('CHAT_RESPONSE_OBSERVED',new Date().toISOString());attempt.id=f.opts.receiptId.slice(9);attempt.slot_id=slot;
+ };
+ return {...f,task,policy,attempt,automation,phase,until,prepare};
 }
 test('automatic receipt checkpoint and completed matching reply run real isolated child tests once',async t=>{
- const f=autoFixture(t);assert.equal(f.automation.beforeNext(f.task,anchor),true,'no historical backfill');
+ const f=autoFixture(t);assert.equal(f.automation.beforeNext(f.task,anchor),true,'no historical backfill');await f.prepare();
  assert.equal(f.automation.onVerified(f.task,f.attempt),true);await f.until('OPEN');
  assert.equal(f.automation.onVerified(f.task,f.attempt),false,'duplicate receipt does not launch');
  f.commit('autosend/fixture.mjs','export const value=3;\n');
@@ -96,31 +100,68 @@ test('automatic receipt checkpoint and completed matching reply run real isolate
  const summary=readLocalProductivity(f.opts.ledger,f.opts.taskId);assert.equal(summary.codeCommits,1);assert.equal(summary.testsPassed,2);assert.equal(summary.productiveCycles,1);
 });
 test('automatic cycle rejects unrelated user anchor and never credits the commit',async t=>{
- const f=autoFixture(t);assert.equal(f.automation.onVerified({...f.task,id:crypto.randomUUID()},f.attempt),false);
+ const f=autoFixture(t);await f.prepare();assert.equal(f.automation.onVerified({...f.task,id:crypto.randomUUID()},f.attempt),false);
  assert.equal(f.automation.onVerified(f.task,{...f.attempt,diagnostic:{...f.attempt.diagnostic,verifiedUserIdHash:undefined}}),false);
  assert.equal(f.automation.onVerified(f.task,f.attempt),true);await f.until('OPEN');f.commit('autosend/fixture.mjs','export const value=3;\n');
  assert.equal(f.automation.beforeNext(f.task,otherAnchor),true);assert.equal(f.phase(),'UNVERIFIED');
  assert.equal(f.automation.beforeNext(f.task,anchor),true);assert.equal(readLocalProductivity(f.opts.ledger,f.opts.taskId).codeCommits,0);
 });
 test('automatic test failure is terminal unverified and does not block or replay the next send',async t=>{
- const f=autoFixture(t);assert.equal(f.automation.onVerified(f.task,f.attempt),true);await f.until('OPEN');f.commit('autosend/fixture.mjs','export const value=-1;\n');
+ const f=autoFixture(t);await f.prepare();assert.equal(f.automation.onVerified(f.task,f.attempt),true);await f.until('OPEN');f.commit('autosend/fixture.mjs','export const value=-1;\n');
  assert.equal(f.automation.beforeNext(f.task,anchor),false);await f.until('UNVERIFIED');assert.equal(f.automation.beforeNext(f.task,anchor),true);
  assert.equal(readLocalProductivity(f.opts.ledger,f.opts.taskId).codeCommits,0);
 });
-test('restart preserves pending measurement without launching the same receipt again',t=>{
+test('restart preserves pending measurement without launching the same receipt again',async t=>{
  let launches=0,clock=Date.now();const f=autoFixture(t,{now:()=>clock,launch:()=>{launches++;return new Promise(()=>{})}});
- assert.equal(f.automation.onVerified(f.task,f.attempt),true);assert.equal(launches,1);
+ await f.prepare(); assert.equal(f.automation.onVerified(f.task,f.attempt),true);assert.equal(launches,1);
  const recovered=createLocalCycleAutomation({ledger:f.opts.ledger,policy:f.policy,now:()=>clock,launch:()=>{launches++;return new Promise(()=>{})}});
  assert.equal(recovered.onVerified(f.task,f.attempt),false);assert.equal(recovered.beforeNext(f.task,anchor),false);assert.equal(launches,1);
  clock+=600000;assert.equal(recovered.beforeNext(f.task,anchor),true);assert.equal(f.phase(),'UNVERIFIED');assert.equal(launches,1);
 });
 test('automatic no-code cycle has verified zero delta and does not invent a test run',async t=>{
- const f=autoFixture(t);assert.equal(f.automation.onVerified(f.task,f.attempt),true);await f.until('OPEN');
+ const f=autoFixture(t);await f.prepare();assert.equal(f.automation.onVerified(f.task,f.attempt),true);await f.until('OPEN');
  assert.equal(f.automation.beforeNext(f.task,anchor),false);await f.until('VERIFIED');
  const s=readLocalProductivity(f.opts.ledger,f.opts.taskId);assert.equal(s.completedCycles,1);assert.equal(s.productiveCycles,0);assert.equal(s.codeCommits,0);assert.equal(s.testsPassed,0);
  const db=new DatabaseSync(f.opts.ledger,{readOnly:true});try{const r=JSON.parse(db.prepare('SELECT result_json FROM mcpgo_local_cycles WHERE receipt=?').get(f.opts.receiptId).result_json);assert.equal(r.testsState,'NOT_RUN_NO_CODE_CHANGE');assert.equal(r.testLogSha256,null)}finally{db.close()}
 });
 test('automatic completion refuses edited outbound text even if user identity is unchanged',async t=>{
- const f=autoFixture(t);assert.equal(f.automation.onVerified(f.task,f.attempt),true);await f.until('OPEN');
+ const f=autoFixture(t);await f.prepare();assert.equal(f.automation.onVerified(f.task,f.attempt),true);await f.until('OPEN');
  assert.equal(f.automation.beforeNext(f.task,anchor,false),true);assert.equal(f.phase(),'UNVERIFIED');assert.equal(readLocalProductivity(f.opts.ledger,f.opts.taskId).codeCommits,0);
+});
+// Capture before Send; the first agent edit may occur before delivery is verified.
+test('pre-Send checkpoint includes a commit made before receipt verification',async t=>{
+ const f=autoFixture(t),slot=crypto.randomBytes(16).toString('hex');
+ const baseline=f.git('rev-parse','HEAD');
+ assert.equal(await f.automation.beforeSend(f.task,slot),true);
+ const early=f.commit('autosend/fixture.mjs','export const value=7;\n');
+ f.opts.receiptId=f.receipt('CHAT_RESPONSE_OBSERVED',new Date().toISOString());
+ f.attempt.id=f.opts.receiptId.slice(9);f.attempt.slot_id=slot;
+ assert.equal(f.automation.onVerified(f.task,f.attempt),true);await f.until('OPEN');
+ assert.equal(f.automation.beforeNext(f.task,anchor),false);await f.until('VERIFIED');
+ const db=new DatabaseSync(f.opts.ledger,{readOnly:true});try{const r=JSON.parse(db.prepare('SELECT result_json FROM mcpgo_local_cycles WHERE receipt=?').get(f.opts.receiptId).result_json);assert.equal(r.baseline,baseline);assert.equal(r.head,early);assert.equal(r.codeCommits,1);assert.equal(r.testsPassed,2);assert.equal(r.baselineTiming,'BEFORE_SEND')}finally{db.close()}
+});
+test('no automatic checkpoint can be claimed from a receipt lacking a pre-Send baseline',t=>{
+ const f=autoFixture(t);f.attempt.slot_id=crypto.randomBytes(16).toString('hex');
+ assert.equal(f.automation.onVerified(f.task,f.attempt),false);
+ assert.equal(readLocalProductivity(f.opts.ledger,f.opts.taskId).codeCommits,0);
+});
+test('dirty pre-Send baseline and unrelated task cannot reserve a measurement slot',async t=>{
+ const f=autoFixture(t),slot=crypto.randomBytes(16).toString('hex');
+ assert.equal(await f.automation.beforeSend({...f.task,id:crypto.randomUUID()},slot),false);
+ f.write('dirty.mjs','not committed');assert.equal(await f.automation.beforeSend(f.task,slot),false);
+ f.attempt.slot_id=slot;assert.equal(f.automation.onVerified(f.task,f.attempt),false);
+ assert.equal(readLocalProductivity(f.opts.ledger,f.opts.taskId).codeCommits,0);
+});
+test('pre-Send snapshot survives observer restart, binds only once and permits early uncommitted edits',async t=>{
+ const f=autoFixture(t),slot=crypto.randomBytes(16).toString('hex'),baseline=f.git('rev-parse','HEAD');
+ assert.equal(await f.automation.beforeSend(f.task,slot),true);
+ assert.equal(await f.automation.beforeSend(f.task,slot),false);
+ const recovered=createLocalCycleAutomation({ledger:f.opts.ledger,policy:f.policy});
+ f.write('autosend/fixture.mjs','export const value=11;\n');
+ f.opts.receiptId=f.receipt('CHAT_RESPONSE_OBSERVED',new Date().toISOString());f.attempt.id=f.opts.receiptId.slice(9);f.attempt.slot_id=slot;
+ assert.equal(recovered.onVerified(f.task,{...f.attempt,slot_id:crypto.randomBytes(16).toString('hex')}),false);
+ assert.equal(recovered.onVerified(f.task,f.attempt),true);await f.until('OPEN');
+ const db=new DatabaseSync(f.opts.ledger,{readOnly:true});try{assert.equal(db.prepare('SELECT baseline FROM mcpgo_local_cycles WHERE receipt=?').get(f.opts.receiptId).baseline,baseline)}finally{db.close()}
+ const other=f.receipt('CHAT_RESPONSE_OBSERVED',new Date().toISOString());assert.equal(recovered.onVerified(f.task,{...f.attempt,id:other.slice(9)}),false);
+ assert.equal(readLocalProductivity(f.opts.ledger,f.opts.taskId).checkpointedCycles,1);
 });

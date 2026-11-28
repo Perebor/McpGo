@@ -684,6 +684,11 @@ async function runScheduled(){
   const result=await deliverViaPlaywright({...t,message:outboundText},async baseline=>{
    if(t.force_remove_requested_at)throw Error('AutoSend: владелец отменил задачу до нажатия Send.');
    if(managedBrowserRequired&&(!managedBrowserAvailable()||readBrowserGeneration()!==dispatchGeneration))throw Error('HOST_LEASE_UNKNOWN');
+   // Capture Git before Send, not after delivery. A failed measurement does
+   // not authorize a click or award credit; the original guard still runs.
+   await localCycle.beforeSend(t,slotId);
+   if(t.force_remove_requested_at||t.active_slot_id!==slotId||t.status!=='checking')throw Error('SEND_SCOPE_CHANGED_DURING_MEASUREMENT');
+   if(managedBrowserRequired&&(!managedBrowserAvailable()||readBrowserGeneration()!==dispatchGeneration))throw Error('HOST_LEASE_UNKNOWN');
    // Durable identity of the EXACT outbound prompt before the click.
    if(t.smart_v2_pending_action)t.smart_v2_pending_sentinel=outboundSentinel;
    const receipt=verificationReceipt(baseline);

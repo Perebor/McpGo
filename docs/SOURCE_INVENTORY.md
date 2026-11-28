@@ -138,14 +138,14 @@
 | `autosend/github-work-adapter.mjs` | 152 | `48db0038c4c64409` |
 | `autosend/guarded-send.mjs` | 196 | `bb23cae344db5775` |
 | `autosend/handoff-coordinator.mjs` | 223 | `d2f0d093ff6f0bd6` |
-| `autosend/local-cycle-automation.mjs` | 99 | `15592b90739eb3f8` |
-| `autosend/local-cycle-ledger.mjs` | 159 | `94891a43cb4f0b55` |
+| `autosend/local-cycle-automation.mjs` | 128 | `089ece6cc0fceeff` |
+| `autosend/local-cycle-ledger.mjs` | 176 | `fbfaec32629cb834` |
 | `autosend/model-use-ledger.mjs` | 249 | `ce29f6bd3832d7fd` |
 | `autosend/persistent-tabs.mjs` | 119 | `46892a26b2ea6551` |
 | `autosend/preview-check.mjs` | 80 | `d0181e58cf7ef9e4` |
 | `autosend/reconciliation.mjs` | 166 | `0476f93271a06880` |
 | `autosend/schedule.mjs` | 146 | `04445c15bf9cea3d` |
-| `autosend/server.mjs` | 860 | `e7850bcb51005006` |
+| `autosend/server.mjs` | 865 | `74f14602d255438a` |
 | `autosend/simulated-browser.mjs` | 172 | `de94c11634d4d9c0` |
 | `autosend/smart-continuation.mjs` | 35 | `4bc9841d3367a1df` |
 | `autosend/smart-v2-browser.mjs` | 82 | `3701df89aa1b5d19` |
@@ -165,7 +165,7 @@
 | `autosend/tests/handoff-real-hub-e2e.test.mjs` | 166 | `6d7bce74c677af42` |
 | `autosend/tests/handoff-unlock.test.mjs` | 64 | `54405e8c4515f962` |
 | `autosend/tests/live-work-evidence.manual.mjs` | 44 | `dccbabae3fa1f897` |
-| `autosend/tests/local-cycle-ledger.test.mjs` | 126 | `e5cb6e3e9eaf37ea` |
+| `autosend/tests/local-cycle-ledger.test.mjs` | 167 | `c6a9db5c89390f1c` |
 | `autosend/tests/local-security.test.mjs` | 63 | `fc6ba1f736a713ac` |
 | `autosend/tests/mcp03-browser-generation.test.mjs` | 63 | `d199f7821cfa2dd3` |
 | `autosend/tests/mcp03-generation-race.test.mjs` | 115 | `a880b7a2bab21a65` |
