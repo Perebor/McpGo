@@ -285,6 +285,8 @@
 | `windows/tests/github-ci-event-gate.test.cjs` | 173 | `0b8f73b3c16ed233` |
 | `windows/tests/mcp02-guided-start.test.cjs` | 184 | `63881090269df8ca` |
 | `windows/tests/mcp03-browser-generation.test.cjs` | 25 | `92986f7a53ebd3c5` |
+| `windows/tests/mcp03-events-lab.test.cjs` | 114 | `a44d6d764d23f59d` |
+| `windows/tests/mcp03-events-webhook-transport.test.cjs` | 49 | `84e3f0ac5712ab55` |
 | `windows/tests/mcp05-work-result-ui.test.cjs` | 43 | `e4c8760273c39657` |
 | `windows/tests/mcp06-health-contract.test.cjs` | 173 | `2c22ae2080c6a661` |
 | `windows/tests/mcp06-health-ui.test.cjs` | 38 | `333abe27e83df0f5` |
@@ -320,12 +322,14 @@
 | `windows/tests/supervisor.test.cjs` | 91 | `23b086a9d6ad48c2` |
 | `windows/tests/ui-parity.test.cjs` | 156 | `8a6bd601e1b31940` |
 | `windows/tests/updates.test.cjs` | 73 | `5944c567cb741ed7` |
+| `windows/tools/mcp-events-lab.cjs` | 121 | `35fb28ef4c1052f3` |
+| `windows/tools/mcp-events-webhook-transport.cjs` | 62 | `bb2e6d9ff5c48ea9` |
 | `windows/tools/nsis-fixture-config.cjs` | 42 | `fc143132d667de7d` |
 | `windows/tools/nsis-fixture-entry.cjs` | 6 | `191dd9f10ffbbfb4` |
 | `windows/tools/production-upgrade.cjs` | 273 | `48de13f121b378f0` |
 | `windows/tools/test-registered-nsis-handoff.cjs` | 231 | `ab7737e03786a84c` |
 | `windows/verify-build.py` | 121 | `3e5738edcfd068dc` |
 
-Всего файлов в выбранном source-only срезе: **319**.
+Всего файлов в выбранном source-only срезе: **323**.
 
 Важно: отсутствие файла в этом инвентаре не доказывает отсутствие выполняемого кода где-либо на диске. Исторические или генерируемые компоненты намеренно исключены; для публичного исходного архива требуется отдельный полный аудит tree.
