@@ -82,12 +82,46 @@ const patched=patchedV1.replace('metadataTimer = setTimeout(resolve, 2500)',
   'metadataTimer = setTimeout(resolve, 250)')
   .replace('consoleTimer = setTimeout(() => resolve(consoleCounts), 1200)',
     'consoleTimer = setTimeout(() => resolve(consoleCounts), 100)');
+// Diagnostic retention must not depend on navigation or snapshots: a shared
+// ChatGPT tab may stay alive for days. Keep indices monotonic; do not recycle
+// them or touch ownership, delivery receipts, downloads or other control events.
+const historyPatches=[
+ [`      _addRequest(request2) {
+        this._requests.push({ index: ++this._lastRequestIndex, request: request2 });
+      }`,`      _addRequest(request2) {
+        this._requests.push({ index: ++this._lastRequestIndex, request: request2 });
+        if (this._requests.length > 512)
+          this._requests.splice(0, this._requests.length - 512);
+      }`],
+ [`      _addLogEntry(entry) {
+        this._recentEventEntries.push(entry);
+      }`,`      _addLogEntry(entry) {
+        this._recentEventEntries.push(entry);
+        if ((entry.type === "request" || entry.type === "console") && this._recentEventEntries.length > 1024) {
+          const index = this._recentEventEntries.findIndex(e => e.type === "request" || e.type === "console");
+          if (index >= 0)
+            this._recentEventEntries.splice(index, 1);
+        }
+      }`],
+ ['Returns a numbered list of network requests since loading the page. Use browser_network_request with the number to get full details.',
+  'Returns a numbered list of the most recent 512 retained requests since loading the page. Older request numbers expire; use browser_network_request with a retained number.'],
+ ['Return all network requests since the beginning of the session, not just since the last navigation. Defaults to false.',
+  'Return retained network requests from earlier navigations as well, not just since the last navigation. History is bounded. Defaults to false.']
+];
 export function patchSource(source) {
-  if (source.includes(patched)) return {source,modified:false};
-  const match=source.includes(patchedV1)?patchedV1:
-    source.includes(previousPatched)?previousPatched:original;
-  if(source.split(match).length!==2)throw Error("Unsupported Playwright bundle: headerSnapshot() signature changed");
-  return {source:source.replace(match,patched),modified:true};
+  let next=source;
+  if (!next.includes(patched)) {
+    const match=next.includes(patchedV1)?patchedV1:
+      next.includes(previousPatched)?previousPatched:original;
+    if(next.split(match).length!==2)throw Error("Unsupported Playwright bundle: headerSnapshot() signature changed");
+    next=next.replace(match,patched);
+  }
+  for(const [before,after] of historyPatches) {
+    if(next.split(after).length===2)continue;
+    if(next.split(before).length!==2)throw Error("Unsupported Playwright bundle: diagnostic history signature changed");
+    next=next.replace(before,after);
+  }
+  return {source:next,modified:next!==source};
 }
 const invoked = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (invoked) {

@@ -83,7 +83,7 @@
 | `playwright/mcp-modern-protocol.mjs` | 93 | `9afbf8fd2d21d8d6` |
 | `playwright/mcp-response.mjs` | 66 | `681c2d0615cf19ce` |
 | `playwright/page-inspection.mjs` | 92 | `ccb6ecc2d58fb689` |
-| `playwright/patch-playwright.mjs` | 99 | `1c37078d1761747c` |
+| `playwright/patch-playwright.mjs` | 133 | `03f7205bfc8e964b` |
 | `playwright/portable-agent-tabs.mjs` | 65 | `97d618f41e679e95` |
 | `playwright/portable-tab-identity.mjs` | 90 | `006fd29303df9518` |
 | `playwright/probe.mjs` | 90 | `da98d037e8895841` |
@@ -98,6 +98,7 @@
 | `playwright/test-access.mjs` | 9 | `f100dd6f8f1c5936` |
 | `playwright/tests/action-guard.test.mjs` | 175 | `9b6a90991db2b790` |
 | `playwright/tests/agent-scope.test.mjs` | 41 | `34192d0c2b16b9f3` |
+| `playwright/tests/bounded-diagnostic-history.test.mjs` | 69 | `eaf9354e88123969` |
 | `playwright/tests/browser-connection.test.mjs` | 149 | `b13b6f9b5df8fe72` |
 | `playwright/tests/browser-heartbeat-launch.test.mjs` | 19 | `a6afe8cd211932af` |
 | `playwright/tests/browser-queue-recovery.test.mjs` | 188 | `fe86e6ded342c442` |
@@ -106,7 +107,7 @@
 | `playwright/tests/browser-workspace.test.mjs` | 81 | `0681881a371e6754` |
 | `playwright/tests/chatgpt-url.test.mjs` | 28 | `6845b17c8bb8f6ec` |
 | `playwright/tests/chrome-profile.test.mjs` | 31 | `b5910445516a0818` |
-| `playwright/tests/group-reuse.test.mjs` | 35 | `94d31e42edc4fa02` |
+| `playwright/tests/group-reuse.test.mjs` | 35 | `f9b3240e0bef5c63` |
 | `playwright/tests/inspection-conditions.test.mjs` | 40 | `91698aef2bd9f434` |
 | `playwright/tests/mcp-modern-protocol.test.mjs` | 42 | `d3af10e0524a7cef` |
 | `playwright/tests/mcp-response.test.mjs` | 53 | `0e57bb59f81a0e9e` |
@@ -330,6 +331,6 @@
 | `windows/tools/test-registered-nsis-handoff.cjs` | 231 | `ab7737e03786a84c` |
 | `windows/verify-build.py` | 121 | `3e5738edcfd068dc` |
 
-Всего файлов в выбранном source-only срезе: **323**.
+Всего файлов в выбранном source-only срезе: **324**.
 
 Важно: отсутствие файла в этом инвентаре не доказывает отсутствие выполняемого кода где-либо на диске. Исторические или генерируемые компоненты намеренно исключены; для публичного исходного архива требуется отдельный полный аудит tree.
