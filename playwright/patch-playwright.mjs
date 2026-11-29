@@ -82,6 +82,48 @@ const patched=patchedV1.replace('metadataTimer = setTimeout(resolve, 2500)',
   'metadataTimer = setTimeout(resolve, 250)')
   .replace('consoleTimer = setTimeout(() => resolve(consoleCounts), 1200)',
     'consoleTimer = setTimeout(() => resolve(consoleCounts), 100)');
+// Keep one underlying request and one bounded wait per metadata kind. Never
+// add another reaction to an unresolved Playwright promise on every poll.
+const boundedPatched = `      async headerSnapshot() {
+        let title;
+        let consoleCounts = { total: 0, errors: 0, warnings: 0 };
+        if (!this.crashed) {
+          const currentUrl = this.page.url();
+          const readMetadata = async (key, action, budget, allowed = true) => {
+            let request = this[key];
+            if (request && request.url !== currentUrl)
+              request.invalidated = true;
+            if (!request || request.finished) {
+              if (!allowed)
+                return;
+              request = { url: currentUrl, finished: false, invalidated: false, value: void 0 };
+              this[key] = request;
+              const active = request;
+              active.promise = Promise.resolve().then(action).then(value => {
+                active.value = value;
+              }, () => {}).finally(() => { active.finished = true; });
+              let timer;
+              active.wait = Promise.race([
+                active.promise,
+                new Promise(resolve => { timer = setTimeout(resolve, budget); })
+              ]).finally(() => clearTimeout(timer));
+            }
+            await request.wait;
+            if (!request.invalidated && request.url === this.page.url())
+              return request.value;
+          };
+          // Optional title must not use the modal race: the latter can finish
+          // while its underlying title request is still pending.
+          const values = await Promise.all([
+            readMetadata("_mcpGoTitleRequest", () => this.page.title(), 250, !this.modalStates?.().length),
+            readMetadata("_mcpGoConsoleRequest", () => this.consoleMessageCount(), 100)
+          ]);
+          if (currentUrl === this.page.url()) {
+            title = values[0];
+            consoleCounts = values[1] ?? consoleCounts;
+          }
+        }
+`;
 // Diagnostic retention must not depend on navigation or snapshots: a shared
 // ChatGPT tab may stay alive for days. Keep indices monotonic; do not recycle
 // them or touch ownership, delivery receipts, downloads or other control events.
@@ -110,11 +152,11 @@ const historyPatches=[
 ];
 export function patchSource(source) {
   let next=source;
-  if (!next.includes(patched)) {
-    const match=next.includes(patchedV1)?patchedV1:
+  if (next.split(boundedPatched).length!==2) {
+    const match=next.includes(patched)?patched:next.includes(patchedV1)?patchedV1:
       next.includes(previousPatched)?previousPatched:original;
     if(next.split(match).length!==2)throw Error("Unsupported Playwright bundle: headerSnapshot() signature changed");
-    next=next.replace(match,patched);
+    next=next.replace(match,boundedPatched);
   }
   for(const [before,after] of historyPatches) {
     if(next.split(after).length===2)continue;

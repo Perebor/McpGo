@@ -83,7 +83,7 @@
 | `playwright/mcp-modern-protocol.mjs` | 93 | `9afbf8fd2d21d8d6` |
 | `playwright/mcp-response.mjs` | 66 | `681c2d0615cf19ce` |
 | `playwright/page-inspection.mjs` | 92 | `ccb6ecc2d58fb689` |
-| `playwright/patch-playwright.mjs` | 133 | `03f7205bfc8e964b` |
+| `playwright/patch-playwright.mjs` | 175 | `cadf2d9d0984d575` |
 | `playwright/portable-agent-tabs.mjs` | 65 | `97d618f41e679e95` |
 | `playwright/portable-tab-identity.mjs` | 90 | `006fd29303df9518` |
 | `playwright/probe.mjs` | 90 | `da98d037e8895841` |
@@ -111,7 +111,7 @@
 | `playwright/tests/inspection-conditions.test.mjs` | 40 | `91698aef2bd9f434` |
 | `playwright/tests/mcp-modern-protocol.test.mjs` | 42 | `d3af10e0524a7cef` |
 | `playwright/tests/mcp-response.test.mjs` | 53 | `0e57bb59f81a0e9e` |
-| `playwright/tests/metadata-timeout.test.mjs` | 76 | `787b404ac65bbd6d` |
+| `playwright/tests/metadata-timeout.test.mjs` | 175 | `299a2e67a0daf978` |
 | `playwright/tests/modern-proxy-e2e.test.mjs` | 305 | `8fbfe68dad907f59` |
 | `playwright/tests/modern-strict-cutover.test.mjs` | 78 | `a2b7f0b9852c66a0` |
 | `playwright/tests/multi-agent-e2e.test.mjs` | 297 | `18027052dcd1024e` |
