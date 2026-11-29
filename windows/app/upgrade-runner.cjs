@@ -60,7 +60,7 @@ function persist(file,value){
  try{fs.writeFileSync(fd,JSON.stringify(value,null,2)+'\n');fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
  fs.renameSync(tmp,file);
 }
-async function runDirectoryUpgrade({gate,profile,install,candidate,backup,requestId,expectedCandidate,expectedInstalled,proveOffline,verifyInstalled}={}){
+async function runDirectoryUpgrade({gate,profile,install,candidate,backup,requestId,expectedCandidate,expectedInstalled,proveOffline,verifyInstalled,heldFence=null,materializeCandidate=null,expectedProfile=null}={}){
  let fence,journal,stage,old,failed,base,original,desired,profileBefore,phase='PREFLIGHT',movedOld=false,movedNew=false;
  const blocked=reason=>({status:'BLOCKED',reason,canInstall:false});
  const finish=(status,reason)=>{
@@ -68,11 +68,17 @@ async function runDirectoryUpgrade({gate,profile,install,candidate,backup,reques
   if(journal)persist(journal,result);
   return result;
  };
+ const releaseFence=()=>{if(!heldFence)fence.release()};
  const unchanged=()=>treeManifest(profile).digest===profileBefore.digest;
  const offline=async()=>{fence.assertOwned();return fence.drained()&&await proveOffline()===true&&fence.drained()};
  try{
-  if(!UUID.test(requestId||'')||!HEX.test(expectedCandidate||'')||!HEX.test(expectedInstalled||'')||typeof proveOffline!=='function'||typeof verifyInstalled!=='function')return blocked('INVALID_REQUEST');
-  profile=directory(profile);install=directory(install);candidate=directory(candidate);
+  if(!UUID.test(requestId||'')||!HEX.test(expectedCandidate||'')||!HEX.test(expectedInstalled||'')||typeof proveOffline!=='function'||typeof verifyInstalled!=='function'||(materializeCandidate!==null&&typeof materializeCandidate!=='function')||(expectedProfile!==null&&!HEX.test(expectedProfile)))return blocked('INVALID_REQUEST');
+  profile=directory(profile);install=directory(install);
+  if(materializeCandidate){
+   if(typeof candidate!=='string'||!path.isAbsolute(candidate))return blocked('INVALID_CANDIDATE');
+   candidate=path.join(directory(path.dirname(candidate)),path.basename(candidate));
+   if(exists(candidate))return blocked('CANDIDATE_EXISTS');
+  }else candidate=directory(candidate);
   if(typeof backup!=='string'||!path.isAbsolute(backup))return blocked('INVALID_BACKUP');
   backup=path.join(directory(path.dirname(backup)),path.basename(backup));base=directory(path.dirname(install));
   separate([profile,install,candidate,backup,directory(gate.root)]);
@@ -80,15 +86,30 @@ async function runDirectoryUpgrade({gate,profile,install,candidate,backup,reques
   stage=path.join(base,'.mcpgo-stage-'+requestId);old=path.join(base,'.mcpgo-old-'+requestId);failed=path.join(base,'.mcpgo-failed-'+requestId);
   separate([profile,install,candidate,backup,gate.root,stage,old,failed]);
   if([stage,old,failed].some(exists))return blocked('TRANSACTION_ALREADY_ATTEMPTED');
-  try{fence=gate.acquire(requestId)}catch{return blocked('MAINTENANCE_UNAVAILABLE')}
-  if(!await offline()){fence.release();return blocked('OPERATIONS_NOT_QUIESCENT')}
-  original=treeManifest(install);desired=treeManifest(candidate);profileBefore=treeManifest(profile);
-  if(original.digest!==expectedInstalled||desired.digest!==expectedCandidate){fence.release();return blocked('VERSION_INTEGRITY')}
+  try{
+   if(heldFence){
+    if(heldFence.id!==requestId||!gate.drainedFor(requestId))return blocked('MAINTENANCE_UNAVAILABLE');
+    heldFence.assertOwned();fence=heldFence;
+   }else fence=gate.acquire(requestId);
+  }catch{return blocked('MAINTENANCE_UNAVAILABLE')}
+  if(!await offline()){releaseFence();return blocked('OPERATIONS_NOT_QUIESCENT')}
+  original=treeManifest(install);desired=materializeCandidate?null:treeManifest(candidate);profileBefore=treeManifest(profile);
+  if(original.digest!==expectedInstalled||(desired&&desired.digest!==expectedCandidate)||(expectedProfile&&profileBefore.digest!==expectedProfile)){releaseFence();return blocked('VERSION_INTEGRITY')}
   fs.mkdirSync(backup,{mode:0o700});journal=path.join(backup,'transaction.json');
   phase='BACKUP';finish('IN_PROGRESS','BACKUP_STARTED');
   verifiedCopy(install,path.join(backup,'installed'),original);
   verifiedCopy(profile,path.join(backup,'profile'),profileBefore);
-  persist(path.join(backup,'manifest.json'),{version:1,requestId,installed:original,profile:profileBefore,candidate:desired});
+  const manifestFile=path.join(backup,'manifest.json');
+  persist(manifestFile,{version:1,requestId,installed:original,profile:profileBefore,candidate:desired||{expectedDigest:expectedCandidate}});
+  if(materializeCandidate){
+   if(!await offline()||!unchanged()||treeManifest(install).digest!==original.digest||
+      treeManifest(path.join(backup,'installed')).digest!==original.digest||treeManifest(path.join(backup,'profile')).digest!==profileBefore.digest)throw Error('PRESTAGE_BACKUP_UNCONFIRMED');
+   phase='STAGE';finish('IN_PROGRESS','INSTALLER_STAGE_RESERVED');
+   if(await materializeCandidate()!==true||!await offline()||!unchanged()||treeManifest(install).digest!==original.digest)throw Error('INSTALLER_STAGE_UNCONFIRMED');
+   desired=treeManifest(candidate);
+   if(desired.digest!==expectedCandidate)throw Error('CANDIDATE_INTEGRITY');
+   persist(manifestFile,{version:1,requestId,installed:original,profile:profileBefore,candidate:desired});
+  }
   verifiedCopy(candidate,stage,desired);
   if(!await offline()||!unchanged()||treeManifest(install).digest!==original.digest||treeManifest(path.join(backup,'installed')).digest!==original.digest||treeManifest(path.join(backup,'profile')).digest!==profileBefore.digest||treeManifest(stage).digest!==desired.digest)throw Error('PREINSTALL_STATE_CHANGED');
   phase='REPLACE';finish('IN_PROGRESS','REPLACE_RESERVED');
@@ -99,14 +120,14 @@ async function runDirectoryUpgrade({gate,profile,install,candidate,backup,reques
   if(await verifyInstalled()!==true)throw Error('POSTINSTALL_VERIFICATION_FAILED');
   if(!await offline()||!unchanged()||treeManifest(install).digest!==desired.digest)throw Error('POSTINSTALL_STATE_CHANGED');
   phase='COMPLETE';const result=finish('VERIFIED','INSTALL_AND_PROFILE_VERIFIED');
-  fence.release();return result;
+  releaseFence();return result;
  }catch(e){
   // Never infer that an uncertain external process has stopped. No live overwrite.
   if(!fence)return blocked('PREFLIGHT_FAILED');
   try{
    if(!movedOld){
     if(journal)finish('BLOCKED','PREINSTALL_FAILED');
-    fence.release();return blocked('PREINSTALL_FAILED');
+    releaseFence();return blocked('PREINSTALL_FAILED');
    }
    if(!await offline()||!unchanged()||treeManifest(old).digest!==original.digest||
       treeManifest(path.join(backup,'installed')).digest!==original.digest||
@@ -118,7 +139,7 @@ async function runDirectoryUpgrade({gate,profile,install,candidate,backup,reques
    fs.renameSync(old,install);
    if(treeManifest(install).digest!==original.digest||!unchanged())throw Error('ROLLBACK_INTEGRITY');
    phase='COMPLETE';const result=finish('ROLLED_BACK','ORIGINAL_INSTALL_AND_PROFILE_VERIFIED');
-   fence.release();return result;
+   releaseFence();return result;
   }catch{
    // Keep the fence, all backups, the original directory, and any candidate.
    try{return finish('RECOVERY_REQUIRED','ROLLBACK_NOT_PROVEN')}

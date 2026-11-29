@@ -265,7 +265,8 @@
 | `windows/app/update-handoff.cjs` | 128 | `813d3dd5af733020` |
 | `windows/app/update-mailbox.cjs` | 98 | `226cc44e268556a6` |
 | `windows/app/updates.cjs` | 87 | `2f002f3e87959bb7` |
-| `windows/app/upgrade-runner.cjs` | 129 | `a29d43e04de52d0b` |
+| `windows/app/upgrade-orchestrator.cjs` | 135 | `032f8f07f4885318` |
+| `windows/app/upgrade-runner.cjs` | 150 | `97b2ac5f2e4a7887` |
 | `windows/app/upgrade-safety.cjs` | 128 | `5679b015a83776f7` |
 | `windows/app/upgrade-transaction.cjs` | 138 | `ed6c5fa5ae71784b` |
 | `windows/app/wizard-doctor.cjs` | 15 | `614b75f2736e97d0` |
@@ -291,7 +292,9 @@
 | `windows/tests/mcp07-maintenance-services.test.cjs` | 82 | `0eace3c7eab4f5fd` |
 | `windows/tests/mcp07-maintenance-transaction.test.cjs` | 93 | `7bcfba6ff2ae3b0f` |
 | `windows/tests/mcp07-native-handoff.test.cjs` | 135 | `0fd8826ab2b7a014` |
+| `windows/tests/mcp07-nsis-handoff-integration.test.cjs` | 138 | `938d591b26c63ddb` |
 | `windows/tests/mcp07-transaction.test.cjs` | 102 | `60b6020a062e2898` |
+| `windows/tests/mcp07-upgrade-orchestrator.test.cjs` | 92 | `6633edc9817b37ca` |
 | `windows/tests/mcp07-upgrade-preflight.test.cjs` | 132 | `8a2ac4738ca3b72c` |
 | `windows/tests/mcp07-upgrade-ui.test.cjs` | 63 | `2467c641456f5997` |
 | `windows/tests/mcp08-09-runtime-packaging.test.cjs` | 15 | `19d590f3dce8c2e3` |
@@ -315,8 +318,8 @@
 | `windows/tests/supervisor.test.cjs` | 91 | `23b086a9d6ad48c2` |
 | `windows/tests/ui-parity.test.cjs` | 156 | `8a6bd601e1b31940` |
 | `windows/tests/updates.test.cjs` | 73 | `5944c567cb741ed7` |
-| `windows/verify-build.py` | 121 | `1d00be46ec077a96` |
+| `windows/verify-build.py` | 121 | `3e5738edcfd068dc` |
 
-Всего файлов в выбранном source-only срезе: **310**.
+Всего файлов в выбранном source-only срезе: **313**.
 
 Важно: отсутствие файла в этом инвентаре не доказывает отсутствие выполняемого кода где-либо на диске. Исторические или генерируемые компоненты намеренно исключены; для публичного исходного архива требуется отдельный полный аудит tree.
