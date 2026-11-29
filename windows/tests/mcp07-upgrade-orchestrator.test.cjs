@@ -127,3 +127,12 @@ test('registered installer rejects non-boolean validation instead of treating it
  const f=registered(t);f.opts.verifyInstalled=async()=>undefined;
  const r=await runHandoffUpgrade(f.opts);assert.equal(r.status,'RECOVERY_REQUIRED');assert.equal(r.reason,'STANDARD_VALIDATION_UNKNOWN');assert.deepEqual(f.calls,['install']);assert.equal(f.gate.blocked(),true);
 });
+test('registered postinstall scope exception is fail-closed with bounded stage-specific evidence',async t=>{
+ const f=registered(t);f.standard.scope=async()=>{if(f.calls.length)throw Error('private fixture detail');return true};
+ const r=await runHandoffUpgrade(f.opts);assert.equal(r.status,'RECOVERY_REQUIRED');assert.equal(r.reason,'STANDARD_POSTINSTALL_SCOPE_UNKNOWN');assert.deepEqual(f.calls,['install']);assert.equal(f.gate.blocked(),true);
+});
+test('registered rollback refuses host identity drift during expensive scope validation',async t=>{
+ const f=registered(t);let verifying=false;f.opts.verifyInstalled=async()=>{verifying=true;return false};
+ f.standard.scope=async()=>{if(verifying)f.host.pid=999;return true};
+ const r=await runHandoffUpgrade(f.opts);assert.equal(r.status,'RECOVERY_REQUIRED');assert.equal(r.reason,'STANDARD_ROLLBACK_HOST_UNKNOWN');assert.deepEqual(f.calls,['install']);assert.equal(f.gate.blocked(),true);
+});

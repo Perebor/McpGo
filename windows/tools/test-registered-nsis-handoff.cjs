@@ -67,8 +67,8 @@ async function installer(tag,phase){
  fs.writeFileSync(path.join(root,phase+'.exit.json'),JSON.stringify({exitCode:r.exitCode}),{flag:'wx'});
  return r;
 }
-async function scenario(from,to,forceFailure,digests){
- const name=from+'-to-'+to+(forceFailure?'-forced-rollback':'-success'),dir=path.join(root,name);fs.mkdirSync(dir);
+async function scenario(from,to,forceFailure,digests,suffix=''){
+ const name=from+'-to-'+to+(forceFailure?'-forced-rollback':'-success')+suffix,dir=path.join(root,name);fs.mkdirSync(dir);
  const profile=path.join(dir,'profile'),hostRuntime=path.join(dir,'host'),resource=path.join(dir,'host-resources'),gateRoot=path.join(dir,'gate'),journalRoot=path.join(dir,'journal'),backup=path.join(dir,'backup');
  for(const d of [profile,hostRuntime,resource,gateRoot,journalRoot])fs.mkdirSync(d);
  fs.writeFileSync(path.join(profile,'tasks.json'),JSON.stringify({tasks:[{id:'fixture',enabled:false,delivery_count:13}]}));
@@ -133,7 +133,31 @@ async function scenario(from,to,forceFailure,digests){
  }
 }
 (async()=>{
- assert.equal(process.platform,'win32');const mode=process.argv[2];assert.ok(['--run-isolated','--continue-reconciled-v1'].includes(mode));assert.equal(process.argv.length,3);
+ assert.equal(process.platform,'win32');const mode=process.argv[2];assert.ok(['--run-isolated','--continue-reconciled-v1','--diagnose-reconciled-v2'].includes(mode));assert.equal(process.argv.length,3);
+ if(mode==='--diagnose-reconciled-v2'){
+  // New requests, not a replay of either unresolved handoff. Preserve both old
+  // fences and prove the latest installed effect and stopped fixture processes.
+  const digests=json(path.join(root,'pinned-installed-trees.json'));
+  for(const [name,old] of [['v2-to-v1-success','v2'],['v1-to-v2-forced-rollback','v1']]){
+   const prior=path.join(root,name),marker=json(path.join(prior,'gate','maintenance.json'));
+   const outcome=json(path.join(prior,'journal',marker.id+'.json')),exit=json(path.join(root,name+'-install.exit.json'));
+   assert.equal(outcome.status,'RECOVERY_REQUIRED');assert.equal(exit.exitCode,0);
+   const revoked=json(path.join(prior,'host','AutoSend','browser-generation.json'));assert.equal(revoked.pid,0);assert.equal(revoked.leaseUntil,0);
+   const manifest=json(path.join(prior,'backup','manifest.json'));
+   assert.equal(treeManifest(path.join(prior,'backup','installed')).digest,digests[old]);
+   assert.equal(treeManifest(path.join(prior,'profile')).digest,manifest.profile.digest);
+   assert.equal(treeManifest(path.join(prior,'backup','profile')).digest,manifest.profile.digest);
+  }
+  assert.equal(scope(),true);assert.equal(stopped(),true);assert.equal(verifyPayload('v2'),digests.v2);
+  const proc=ps("$prefix="+q(root+'\\')+";$p=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)});$p.Count");assert.equal(proc,'0');
+  const suffix='-diagnostic-20261129b';
+  fs.writeFileSync(path.join(root,'diagnostic-20261129b-reconciliation.json'),JSON.stringify({status:'INSTALLATION_RECONCILED_HOSTS_STOPPED',oldFencesRetained:true,actual:digests.v2}),{flag:'wx'});
+  await scenario('v2','v1',true,digests,suffix);
+  assert.equal(verifyPayload('v2'),digests.v2);
+  await scenario('v2','v1',false,digests,suffix);
+  assert.equal(verifyPayload('v1'),digests.v1);assert.equal(scope(),true);assert.equal(stopped(),true);
+  console.log('REGISTERED_NSIS_DIAGNOSTIC_VERIFIED');return;
+ }
  if(mode==='--continue-reconciled-v1'){
   const prior=path.join(root,'v2-to-v1-success'),marker=json(path.join(prior,'gate','maintenance.json'));
   const outcome=json(path.join(prior,'journal',marker.id+'.json')),exit=json(path.join(root,'v2-to-v1-success-install.exit.json'));

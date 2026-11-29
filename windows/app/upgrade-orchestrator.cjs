@@ -111,14 +111,24 @@ async function runHandoffUpgrade(opts={}){
    fs.mkdirSync(backup,{mode:0o700});verifiedCopy(install,path.join(backup,'installed'),original);verifiedCopy(profile,path.join(backup,'profile'),durable);
    write(path.join(backup,'manifest.json'),{version:1,requestId,installed:original,profile:durable,artifactSha,rollbackSha:standard.rollbackSha,expectedCandidate},true);
    const protectedState=()=>treeManifest(profile).digest===profileBefore&&treeManifest(path.join(backup,'profile')).digest===profileBefore&&treeManifest(path.join(backup,'installed')).digest===expectedInstalled;
-   const safe=async min=>await offline()&&await stable(min)&&await standard.scope()===true&&protectedState();
+   const safe=async(min,stage)=>{
+     // Expensive scope/tree checks must not leave the final host proof stale.
+     const check=async(kind,fn)=>{let ok;try{ok=await fn()}catch{}if(ok!==true)throw Error('STANDARD_'+stage+'_'+kind+'_UNKNOWN')};
+     await check('OFFLINE',offline);
+     await check('HOST',()=>stable(min));
+     await check('SCOPE',()=>standard.scope());
+     await check('BACKUP',protectedState);
+     await check('OFFLINE',offline);
+     await check('HOST',()=>stable(min));
+     return true;
+    };
    const run=async(phaseName,exe,sha)=>{
-    if(!await safe(60000)||fileDigest(exe)!==sha)throw Error('STANDARD_PREINSTALL_CHANGED');
+    if(!await safe(60000,phaseName==='rollback'?'ROLLBACK':'PREINSTALL')||fileDigest(exe)!==sha)throw Error('STANDARD_PREINSTALL_CHANGED');
     phase=phaseName==='install'?'INSTALL':'ROLLBACK';record('IN_PROGRESS',phase+'_RESERVED');
     const result=await standard.execute({artifact:exe,artifactSha:sha,phase:phaseName});
     if(result?.status!=='EXITED'||!Number.isInteger(result.exitCode))throw Error('STANDARD_EFFECT_UNKNOWN');
     if(await standard.proveStopped()!==true)throw Error('STANDARD_PROCESS_UNKNOWN');
-    if(!await safe(30000))throw Error('STANDARD_POSTINSTALL_STATE_UNKNOWN');
+    if(!await safe(30000,phaseName==='rollback'?'POSTROLLBACK':'POSTINSTALL'))throw Error('STANDARD_POSTINSTALL_STATE_UNKNOWN');
     return result.exitCode;
    };
    if(treeManifest(install).digest!==expectedInstalled||await standard.verifyRegistration('old')!==true)throw Error('STANDARD_OLD_CHANGED');
@@ -135,15 +145,15 @@ async function runHandoffUpgrade(opts={}){
    const verified=code===0&&validation===true;
    let status='VERIFIED';
    if(!verified){
-    if(!await safe(60000)||treeManifest(install).digest!==expectedCandidate||await standard.verifyRegistration('new')!==true)throw Error('STANDARD_ROLLBACK_UNSAFE');
+    if(!await safe(60000,'ROLLBACK')||treeManifest(install).digest!==expectedCandidate||await standard.verifyRegistration('new')!==true)throw Error('STANDARD_ROLLBACK_UNSAFE');
     const rc=await run('rollback',standard.rollbackArtifact,standard.rollbackSha);
     if(rc!==0||treeManifest(install).digest!==expectedInstalled||await standard.verifyRegistration('old')!==true)throw Error('STANDARD_ROLLBACK_UNCONFIRMED');
     status='ROLLED_BACK';
    }
    phase='ADOPT';record('IN_PROGRESS','ADOPTION_RESERVED');
-   if(!await safe(10000))throw Error('STANDARD_PRE_ADOPTION_UNKNOWN');
+   if(!await safe(10000,'PRE_ADOPTION'))throw Error('STANDARD_PRE_ADOPTION_UNKNOWN');
    if(!await adopt())throw Error('STANDARD_ADOPTION_UNKNOWN');
-   if(!await safe(10000)||await standard.proveStopped()!==true||treeManifest(install).digest!==(status==='VERIFIED'?expectedCandidate:expectedInstalled)||await standard.verifyRegistration(status==='VERIFIED'?'new':'old')!==true)throw Error('STANDARD_FINAL_UNCONFIRMED');
+   if(!await safe(10000,'FINAL')||await standard.proveStopped()!==true||treeManifest(install).digest!==(status==='VERIFIED'?expectedCandidate:expectedInstalled)||await standard.verifyRegistration(status==='VERIFIED'?'new':'old')!==true)throw Error('STANDARD_FINAL_UNCONFIRMED');
    phase='COMPLETE';const done=record(status,'REGISTERED_INSTALL_AND_HOST_VERIFIED');fence.release();return done;
   }
   const result=await runDirectoryUpgrade({gate,heldFence:fence,profile,install,candidate,backup,requestId,expectedInstalled,expectedCandidate,expectedProfile:profileBefore,
@@ -176,7 +186,7 @@ async function runHandoffUpgrade(opts={}){
   }
   // An external effect may have happened. Never resubmit or reopen admission.
   const known=new Set(['STANDARD_PREBACKUP_CHANGED','STANDARD_PREINSTALL_CHANGED','STANDARD_EFFECT_UNKNOWN','STANDARD_PROCESS_UNKNOWN','STANDARD_POSTINSTALL_STATE_UNKNOWN','STANDARD_OLD_CHANGED','STANDARD_INSTALL_UNCONFIRMED','STANDARD_VALIDATION_UNKNOWN','STANDARD_ROLLBACK_UNSAFE','STANDARD_ROLLBACK_UNCONFIRMED','STANDARD_PRE_ADOPTION_UNKNOWN','STANDARD_ADOPTION_UNKNOWN','STANDARD_FINAL_UNCONFIRMED']);
-  try{return record('RECOVERY_REQUIRED',known.has(error?.message)?error.message:'EXTERNAL_STATE_UNCONFIRMED')}
+  try{return record('RECOVERY_REQUIRED',(known.has(error?.message)||/^STANDARD_(?:PREINSTALL|POSTINSTALL|ROLLBACK|POSTROLLBACK|PRE_ADOPTION|FINAL)_(?:OFFLINE|HOST|SCOPE|BACKUP)_UNKNOWN$/.test(error?.message||''))?error.message:'EXTERNAL_STATE_UNCONFIRMED')}
   catch{return {status:'RECOVERY_REQUIRED',reason:'JOURNAL_UNAVAILABLE',canInstall:false}}
  }
 }
