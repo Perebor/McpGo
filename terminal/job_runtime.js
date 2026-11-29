@@ -372,4 +372,19 @@ function recover(args={}){
  note:'Only registered McpGo operations are recoverable. Never replay an unknown shell command or browser action.'}
 }
 function lockStatus(args={}){return args.resource_key!==undefined?locks.inspect(args.resource_key):locks.list(args)}
-module.exports={tools,startJob,getStatus,recent,cancel,result,output,watch,logs,recover,lockStatus,atomicWrite,dir,ensureRoot,readMeta};
+// Full durable registry, not the limited recent-jobs display.
+function maintenanceIdle(){
+ try{
+  let entries;try{entries=fs.readdirSync(ROOT,{withFileTypes:true})}catch(e){if(e.code==='ENOENT')return true;throw e}
+  if(entries.length>50000)return false;
+  for(const entry of entries){
+   if(!JOB_ID_PATTERN.test(entry.name))continue;
+   if(!entry.isDirectory()||entry.isSymbolicLink())return false;
+   const state=summarize(entry.name);
+   if(!['exited','cancelled','launch_error'].includes(state.state)||!state.finished_at)return false;
+  }
+  const u=uncertainClaims(1);
+  return u.unknown_jobs.length===0&&u.unreadable_claims===0;
+ }catch{return false}
+}
+module.exports={tools,startJob,getStatus,recent,cancel,result,output,watch,logs,recover,lockStatus,atomicWrite,dir,ensureRoot,readMeta,maintenanceIdle};

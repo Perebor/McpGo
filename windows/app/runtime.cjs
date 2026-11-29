@@ -115,7 +115,7 @@ function servicePlanIdentity(plan){
  return crypto.createHash('sha256').update(JSON.stringify([plan.file,plan.args,plan.cwd,env])).digest('hex');
 }
 class Runtime {
-  constructor({resourceRoot,userData,nodeExecutable,credentials,onChange=()=>{},browser='chrome',portProbe=listening,browserServiceFactory=null}) {
+  constructor({resourceRoot,userData,nodeExecutable,credentials,onChange=()=>{},browser='chrome',portProbe=listening,browserServiceFactory=null,maintenanceRoot=null,maintenanceGate=null}) {
     this.paths=runtimePaths(resourceRoot,userData);
     this.resourceRoot=resourceRoot;
     this.userData=userData;
@@ -123,6 +123,8 @@ class Runtime {
     this.credentials=credentials;
     this.portProbe=portProbe;
     this.browserServiceFactory=browserServiceFactory;
+    this.maintenanceRoot=maintenanceRoot;
+    this.maintenanceGate=maintenanceGate;
     this.browserHandoff=null;
     this.onChange=onChange;
     this.browser=browser==='msedge'?'msedge':'chrome';
@@ -178,7 +180,7 @@ class Runtime {
   }return snapshot}
   node(script,args=[],env={}) {
     return {file:this.nodeExecutable,args:[script,...args],cwd:path.dirname(script),
-      env:{...process.env,...env,ELECTRON_RUN_AS_NODE:'1'}};
+      env:{...process.env,...env,...(this.maintenanceRoot?{MCPGO_MAINTENANCE_ROOT:this.maintenanceRoot}:{}),ELECTRON_RUN_AS_NODE:'1'}};
   }
   async verifyBrowserConnection(force=false){
     if(this.browserProbe)return this.browserProbe;
@@ -271,7 +273,7 @@ class Runtime {
     if(name==='autosend')return this.node(p.autosend,[],{
       MCPHUB_AUTOSEND_STATE:path.join(this.userData,'AutoSend','tasks.json'),MCPHUB_AUTOSEND_REQUIRE_MANAGED_BROWSER:this.browserServiceFactory?'1':'0'});
     if(name==='messaging')return {file:p.python,args:[p.messaging,'serve'],cwd:path.dirname(p.messaging),
-      env:{...process.env,PYTHONUTF8:'1',PYTHONIOENCODING:'utf-8',MCPHUB_MESSAGE_DB:path.join(this.userData,'Messaging','messages.sqlite3')}};
+      env:{...process.env,...(this.maintenanceRoot?{MCPGO_MAINTENANCE_ROOT:this.maintenanceRoot}:{}),PYTHONUTF8:'1',PYTHONIOENCODING:'utf-8',MCPHUB_MESSAGE_DB:path.join(this.userData,'Messaging','messages.sqlite3')}};
     if(name==='autosendBrowser'){
       if(!fs.existsSync(p.browser))throw Error('PLAYWRIGHT_DEPENDENCIES_MISSING');
       const extension=await this.extensionCredential();
@@ -412,7 +414,11 @@ class Runtime {
     }finally{record.holding=false;}
   }
   async launch(name){
-    if(!this.running)return;
+    let release;try{release=this.maintenanceGate?.enter('runtime-launch')}catch{return}
+    try{return await this.launchAdmitted(name)}finally{release?.()}
+  }
+  async launchAdmitted(name){
+    if(!this.running||this.maintenanceGate?.blocked())return;
     const old=this.entries.get(name);
     if(old?.child)return;
     if(old?.timer)clearTimeout(old.timer);
@@ -560,6 +566,11 @@ class Runtime {
     this.report();
   }
   async recoverTunnel(name,{manual=false}={}){
+    let release;try{release=this.maintenanceGate?.enter('runtime-recover')}catch{return false}
+    try{return await this.recoverTunnelAdmitted(name,{manual})}finally{release?.()}
+  }
+  async recoverTunnelAdmitted(name,{manual=false}={}){
+    if(this.maintenanceGate?.blocked())return false;
     if(!['terminalTunnel','browserTunnel'].includes(name)||!this.running)return false;
     const record=this.entries.get(name);
     if(!record?.child||record.child.exitCode!==null)return false;
@@ -658,6 +669,7 @@ class Runtime {
     await pump();
   }
   async restart({preserveAutoSend=false}={}){
+    if(this.maintenanceGate?.blocked())throw Error('MAINTENANCE_ACTIVE');
     const generation=this.generation;
     const keep=new Set();
     // Settings changes may restart unrelated services. Preserve the existing

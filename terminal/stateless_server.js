@@ -6,6 +6,8 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const jobs = require('./job_runtime.js');
+const {configuredGate,guardedHandler}=require('./maintenance-gate.cjs');
+const maintenance=configuredGate();
 const platform=require('./platform.js');
 const interactive=require('./interactive_runtime.cjs');
 const files=process.env.MCPGO_ENABLE_FILES==='1'?require('./files_tools.cjs'):null;
@@ -123,7 +125,7 @@ function respond(res, status, obj) {
   res.end(data);
 }
 
-const server = http.createServer(async (req, res) => {
+const server = http.createServer(guardedHandler(maintenance,'terminal',async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1:' + PORT);
 
   if (req.method === 'GET' && url.pathname === '/health') {
@@ -132,6 +134,8 @@ const server = http.createServer(async (req, res) => {
       mode: 'unified-terminal-mcp',
       active,
       interactive_sessions:interactive.sessionCount(),
+      maintenance:maintenance?.blocked()===true,
+      durable_jobs_idle:maintenance?.blocked()?jobs.maintenanceIdle():null,
       observedWireCalls:{...observedWireCalls},lastSuccessfulCallAt
     });
   }
@@ -251,7 +255,7 @@ const server = http.createServer(async (req, res) => {
   } catch (error) {
     return respond(res, 400, { error: error.message });
   }
-});
+},req=>req.method==='GET'&&req.url==='/health',res=>respond(res,503,{error:'MAINTENANCE_ACTIVE_OR_UNKNOWN'})));
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log('ChatTerminalHub OneShot listening on 127.0.0.1:12848');

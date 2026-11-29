@@ -52,11 +52,11 @@ NATIVE = [
 SOURCES = {
     "terminal": [
         "interactive_runtime.cjs", "stateless_server.js", "job_worker.js",
-        "job_runtime.js", "resource_locks.js", "resource_policy.js", "platform.js", "mcp-version.json", "pty_worker.py", "run-tunnel.sh",
+        "job_runtime.js", "resource_locks.js", "resource_policy.js", "maintenance-gate.cjs", "platform.js", "mcp-version.json", "pty_worker.py", "run-tunnel.sh",
         "restart-when-idle.sh", "dashboard.js", "dashboard.css", "dashboard.html",
         "doctor-tunnel.sh", "save-tunnel-key.sh",
     ],
-    "messaging": ["start.mjs", "hub.py"],
+    "messaging": ["start.mjs", "hub.py", "maintenance_gate.py"],
     "autosend": ["server.mjs", "core.mjs", "delivery.mjs", "browser-client.mjs", "browser-health.mjs", "preview-check.mjs", "schedule.mjs", "smart-continuation.mjs",
                  "chat-state.mjs", "guarded-send.mjs", "browser-events.mjs",
                  "conversation-fsm.mjs", "stream-monitor.mjs", "reconciliation.mjs"],

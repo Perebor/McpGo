@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT))
 import delegated_auth
 import work_queue
 import autosend_bridge
+from maintenance_gate import admission, MaintenanceBlocked
 
 DATA = Path(os.environ.get('MCPHUB_MESSAGE_DB', str(Path.home() / 'Library/Application Support/McpGo/Messaging/messages.sqlite3')))
 PORT = 8971
@@ -400,6 +401,13 @@ class Handler(BaseHTTPRequestHandler):
         return None
 
     def do_GET(self):
+        try:
+            with admission():
+                return self._get_admitted()
+        except MaintenanceBlocked:
+            return self.result({'error':'MAINTENANCE_ACTIVE_OR_UNKNOWN'},503)
+
+    def _get_admitted(self):
         if self.headers.get('X-MCPHub-Client') == 'delegate':
             # Unscoped legacy messages cannot be safely read with project keys.
             if urlsplit(self.path).path != '/api/work/pending':
@@ -468,6 +476,14 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def do_POST(self):
+        try:
+            with admission():
+                return self._post_admitted()
+        except MaintenanceBlocked:
+            self.close_connection = True
+            return self.result({'error':'MAINTENANCE_ACTIVE_OR_UNKNOWN'},503)
+
+    def _post_admitted(self):
         if self.headers.get('X-MCPHub-Client') == 'delegate':
             if self.path not in ('/api/work/claim', '/api/work/ack'):
                 self._discard_bounded_rejected_post_body()
@@ -557,7 +573,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def service():
-    ensure_owner_token()
+    with admission():
+        ensure_owner_token()
     with ThreadingHTTPServer(('127.0.0.1',PORT),Handler) as s:
         print('MCP Hub messages ready on 127.0.0.1:'+str(PORT),flush=True)
         s.serve_forever()
@@ -609,7 +626,7 @@ def cli():
     args=ap.parse_args()
     if args.command=='serve':service();return
     try:
-        with database() as conn:
+        with admission(), database() as conn:
             if args.command=='register':
                 obj=register(conn,args.id,args.name or args.id,'agent',args.chat_url)
             elif args.command=='agents':obj={'agents':list_agents(conn)}
@@ -629,7 +646,7 @@ def cli():
             elif args.command=='ack':obj=mark_read(conn,args.viewer,args.ids)
             else:obj=stats(conn)
         print(json.dumps(obj,ensure_ascii=False,indent=2))
-    except (ValueError,sqlite3.Error) as e:
+    except (ValueError,sqlite3.Error,MaintenanceBlocked) as e:
         print(json.dumps({'error':str(e)},ensure_ascii=False),file=sys.stderr)
         sys.exit(2)
 

@@ -47,7 +47,7 @@ def verify_onboarding_asar(archive:pathlib.Path)->None:
         html=read_entry("app/index.html").decode("utf8")
         if sorted(re.findall(r'data-wizard-page="([0-6])"',html))!=list("0123456"):
             raise RuntimeError("Seven-step wizard missing from packaged app")
-        for name in ("main.cjs","runtime.cjs","update-handoff.cjs","update-mailbox.cjs"):
+        for name in ("main.cjs","runtime.cjs","update-handoff.cjs","update-mailbox.cjs","upgrade-runner.cjs"):
             if read_entry("app/"+name)!=(ROOT/"windows/app"/name).read_bytes():
                 raise RuntimeError("Packaged update controller mismatch: "+name)
         if not read_entry("app/wizard-doctor.cjs"):
@@ -62,12 +62,12 @@ def main():
     base=pathlib.Path(args.directory)
     runtime=base/"resources/mcpgo-runtime"
     required={
-        "terminal":["stateless_server.js","interactive_runtime.cjs","pty_worker_win.js",
+        "terminal":["stateless_server.js","maintenance-gate.cjs","interactive_runtime.cjs","pty_worker_win.js",
                     "files_tools.cjs","platform.js","job_worker.js",
                     "job_runtime.js","resource_locks.js","resource_policy.js","mcp-version.json"],
         "autosend":["server.mjs","delivery.mjs","browser-client.mjs","preview-check.mjs","browser-health.mjs","schedule.mjs","smart-continuation.mjs","core.mjs","conversation-fsm.mjs",
                     "reconciliation.mjs","guarded-send.mjs","chat-state.mjs","browser-events.mjs","stream-monitor.mjs","chat-handoff.mjs","handoff-coordinator.mjs","extension-diagnostic.mjs","model-use-ledger.mjs","local-cycle-ledger.mjs","local-cycle-automation.mjs"],
-        "messaging":["hub.py","work_queue.py","delegated_auth.py","autosend_bridge.py"],
+        "messaging":["hub.py","work_queue.py","delegated_auth.py","autosend_bridge.py","maintenance_gate.py"],
         "execution":["role_engine.py","role_worker.py","hub_role_adapter.py","usage_ledger.py","usage_adapter.py","usage_cli.py","codex_usage.py"],
         "onboarding":["setup_engine.py","runtime_provision.py","cli.py","browser_compat.py","diagnostics.py"],
         "dashboard":["connection-health.cjs"],

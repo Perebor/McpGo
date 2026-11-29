@@ -44,7 +44,16 @@ if(nativeRequest){
  catch{app.quit();process.exit(2)}
 }
 if(!app.requestSingleInstanceLock()){app.quit();process.exit(0)}
-let window,tray,runtime,quitting=false,stopPending=false,stopComplete=false;
+let window,tray,runtime,maintenanceGate,quitting=false,stopPending=false,stopComplete=false;
+function admitted(handler){
+ return async(...args)=>{
+  if(quitting)throw Error('CONTROLLER_EXIT_PENDING');
+  const release=maintenanceGate?.enter('controller');
+  try{return await handler(...args)}finally{release?.()}
+ };
+}
+// Only the fixed set of controller mutations is admitted. No new IPC endpoint.
+function mutate(channel,handler){ipcMain.handle(channel,admitted(handler))}
 const settings=new SettingsStore({userData:()=>app.getPath('userData'),safeStorage});
 function publicStatus(){return {...settings.public(),status:runtime?.state()||{},readiness:runtime?.readinessState()||{}}}
 function publish(){
@@ -84,14 +93,14 @@ ipcMain.handle('mcpgo:copy-connection-test',()=>{
  clipboard.writeText('Проверь McpGo именно из этого чата: вызови Terminal с безвредной командой echo MCPGO_OK и Playwright: сначала mcpgo_workspace, затем browser_tabs(action=list) с возвращённым workspace_id. Не открывай и не закрывай вкладки. Сообщи отдельно, какие вызовы реально прошли, какие отсутствуют или завершились ошибкой. Не заменяй проверку предположением.');
  return true;
 });
-ipcMain.handle('mcpgo:verify-connection',async()=>{await runtime.verifyBrowserConnection(true);return publicStatus()});
-ipcMain.handle('mcpgo:recover-tunnel',async(_event,name)=>{
+mutate('mcpgo:verify-connection',async()=>{await runtime.verifyBrowserConnection(true);return publicStatus()});
+mutate('mcpgo:recover-tunnel',async(_event,name)=>{
  await settingsSaveTail;
  if(!await runtime.recoverTunnel(name,{manual:true}))throw Error('Туннель не готов к безопасному переподключению. Проверь локальный MCP и авторизацию.');
  return publicStatus();
 });
 let settingsSaveTail=Promise.resolve();
-ipcMain.handle('mcpgo:save',(_event,value)=>{
+mutate('mcpgo:save',(_event,value)=>{
  const action=settingsSaveTail.then(async()=>{
  if(quitting)throw Error('CONTROLLER_EXIT_PENDING');
  register(value);diag('windows.settings.save.requested',{keys:Object.keys(value||{})});
@@ -108,8 +117,8 @@ ipcMain.handle('mcpgo:save',(_event,value)=>{
  settingsSaveTail=action.catch(()=>{});
  return action;
 });
-ipcMain.handle('mcpgo:restart',()=>{const run=settingsSaveTail.then(async()=>{if(quitting)throw Error('CONTROLLER_EXIT_PENDING');diag('windows.runtime.restart.requested');await runtime.restart();publish();return publicStatus()});settingsSaveTail=run.catch(()=>{});return run});
-async function upgradeReadiness(){
+mutate('mcpgo:restart',()=>{const run=settingsSaveTail.then(async()=>{if(quitting)throw Error('CONTROLLER_EXIT_PENDING');diag('windows.runtime.restart.requested');await runtime.restart();publish();return publicStatus()});settingsSaveTail=run.catch(()=>{});return run});
+async function upgradeReadiness(requestId=null){
  const userData=app.getPath('userData');
  let live=null,healthEvidence=null;
  try{[live,healthEvidence]=await Promise.all([localRequest('autosend','/api/status',undefined,userData),runtime?.upgradeHealthEvidence()])}
@@ -119,12 +128,14 @@ async function upgradeReadiness(){
   stateFile:path.join(userData,'AutoSend','tasks.json'),
   live,healthEvidence,now:Date.now()
  });
+ if(requestId&&(!maintenanceGate?.drainedFor(requestId)||healthEvidence?.th?.durable_jobs_idle!==true))
+  return {status:'BLOCKED',reason:'MAINTENANCE_DRAIN_NOT_PROVEN',nextSafeAction:'WAIT_FOR_IDLE',canInstall:false};
  if(result.status==='READY_FOR_BACKUP'&&!measurementQuiescence(userData))return {status:'BLOCKED',reason:'MEASUREMENT_NOT_QUIESCENT',nextSafeAction:'WAIT_FOR_IDLE',canInstall:false};
  diag('windows.update.preflight.readonly',{status:result.status,reason:result.reason});
  return result;
 }
 ipcMain.handle('mcpgo:upgrade-preflight',()=>upgradeReadiness());
-ipcMain.handle('mcpgo:prepare-browser-update',()=>{
+mutate('mcpgo:prepare-browser-update',()=>{
  const action=settingsSaveTail.then(async()=>{
   if(quitting||!runtime)return {status:'BLOCKED',reason:'HOST_NOT_READY'};
   const result=await upgradeReadiness();
@@ -172,8 +183,8 @@ ipcMain.handle('mcpgo:open-location',async(_event,kind)=>{
 
 
 ipcMain.handle('mcpgo:service-read',(_event,service,route)=>localRequest(service,route,undefined,app.getPath('userData')));
-ipcMain.handle('mcpgo:service-action',(_event,service,route,body)=>localRequest(service,route,body,app.getPath('userData')));
-ipcMain.handle('mcpgo:onboard',(_event,action,payload)=>{
+mutate('mcpgo:service-action',(_event,service,route,body)=>localRequest(service,route,body,app.getPath('userData')));
+mutate('mcpgo:onboard',(_event,action,payload)=>{
  const run=settingsSaveTail.then(async()=>{
  register(payload);diag('windows.ui.onboard.requested',{action,keys:Object.keys(payload||{})});
  if(!['status','connection-preflight','browser-check','provision','runtime-auto','runtime-projects','discover','runtime-inspect','runtime-recover-key','verify-remote','import','doctor','chatgpt-instructions','dismiss'].includes(action))
@@ -281,21 +292,33 @@ app.whenReady().then(async()=>{
  importInstallerEvents();
  diag('windows.app.ready',{version:appVersion,platform:process.platform,arch:process.arch,appPath:app.getAppPath(),userData:app.getPath('userData'),packaged:app.isPackaged});
  const root=app.isPackaged?path.join(process.resourcesPath,'mcpgo-runtime'):path.resolve(__dirname,'../..');
+ const maintenanceRoot=app.isPackaged?app.getPath('userData')+'-maintenance':null;
+ if(maintenanceRoot){
+  fs.mkdirSync(maintenanceRoot,{recursive:true,mode:0o700});
+  maintenanceGate=require(path.join(root,'terminal','maintenance-gate.cjs')).createGate(maintenanceRoot);
+ }
  runtime=new Runtime({resourceRoot:root,userData:app.getPath('userData'),
  nodeExecutable:app.isPackaged?path.join(root,'node','node.exe'):
    path.join(root,'windows','vendor','node','node.exe'),browser:settings.public().browser,
  browserServiceFactory:app.isPackaged?config=>new BrowserServiceClient(config):null,
+ maintenanceRoot,maintenanceGate,
  credentials:target=>target==='playwrightExtension'?settings.extensionToken():
   settings.credential(target==='browser'?'browserTunnel':'terminal'),onChange:publish});
  openWindow();
  tray=new Tray(nativeImage.createFromPath(iconPath()).resize({width:16,height:16}));
  tray.setContextMenu(Menu.buildFromTemplate([
  {label:'Открыть McpGo',click:openWindow},
- {label:'Перезапустить',click:()=>{const run=settingsSaveTail.then(async()=>{if(!quitting)await runtime.restart()});settingsSaveTail=run.catch(()=>{})}},
- {type:'separator'},{label:'Выход',click:()=>{quitting=true;app.quit()}}
+ {label:'Перезапустить',click:()=>{void admitted(()=>{const run=settingsSaveTail.then(async()=>{if(!quitting)await runtime.restart()});settingsSaveTail=run.catch(()=>{});return run})().catch(()=>{})}},
+ {type:'separator'},{label:'Выход',click:()=>{if(!maintenanceGate?.blocked()){quitting=true;app.quit()}}}
  ]));
  tray.on('double-click',openWindow);
- diag('windows.runtime.start.requested');await runtime.start();publish();diag('windows.runtime.start.complete',{state:runtime.state()});
+ diag('windows.runtime.start.requested');
+ if(!maintenanceGate?.blocked()){
+  let release;try{release=maintenanceGate?.enter('runtime-boot')}catch{diag('windows.update.maintenance.blocked',{reason:'UNRESOLVED_TRANSACTION'})}
+  if(!maintenanceGate||release)try{await runtime.start()}finally{release?.()}
+ }
+ else diag('windows.update.maintenance.blocked',{reason:'UNRESOLVED_TRANSACTION'});
+ publish();diag('windows.runtime.start.complete',{state:runtime.state()});
  if(app.isPackaged&&!quitting){
   try{nativeMailbox=startUpdateMailbox({profile:app.getPath('userData'),handle:handleNativeUpdate});}
   catch{diag('windows.update.native_mailbox.blocked',{reason:'CONTROLLER_MARKER_UNAVAILABLE'})}

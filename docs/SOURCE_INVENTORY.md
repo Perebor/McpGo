@@ -23,10 +23,10 @@
 | `onboarding/setup_engine.py` | 1088 | `ab2ecfde61ceddbb` |
 | `onboarding/tests/test_runtime_provision.py` | 837 | `4c8ad223ad4c18d1` |
 | `onboarding/tests/test_setup_engine.py` | 427 | `a50b7085a2ef21d9` |
-| `scripts/build_release_dmg.py` | 421 | `72dba4480b530f77` |
+| `scripts/build_release_dmg.py` | 421 | `a7e45c496bebc53c` |
 | `scripts/dev_preview_macos.sh` | 262 | `55b3186575d0b715` |
 | `scripts/dev_sync_playwright_seed.py` | 77 | `0701cceb1d99a9f9` |
-| `scripts/dev_sync_runtime.py` | 124 | `edc4945e214a564b` |
+| `scripts/dev_sync_runtime.py` | 125 | `a795cfb804272998` |
 | `scripts/launch-macos.sh` | 14 | `7d72876cae38bdef` |
 | `scripts/setup_macos.py` | 245 | `5a6410772cc8ae1b` |
 | `scripts/upgrade_runtime.py` | 304 | `a72f946228909485` |
@@ -51,8 +51,9 @@
 | `terminal/doctor-tunnel.sh` | 9 | `75ee2ac7c68d68dc` |
 | `terminal/files_tools.cjs` | 139 | `00833d22bcbb711c` |
 | `terminal/interactive_runtime.cjs` | 162 | `e8b1bf2a9c8c1d6b` |
-| `terminal/job_runtime.js` | 375 | `1c35a81ead3b543d` |
+| `terminal/job_runtime.js` | 390 | `2c9cf5a82161ec42` |
 | `terminal/job_worker.js` | 177 | `a415ca0b0aff654c` |
+| `terminal/maintenance-gate.cjs` | 82 | `3370999581ef61b7` |
 | `terminal/platform.js` | 45 | `5d78a5be96f3df54` |
 | `terminal/pty_worker.py` | 101 | `b0c583da2e789dae` |
 | `terminal/pty_worker_win.js` | 58 | `45071928b97e3cfc` |
@@ -61,7 +62,7 @@
 | `terminal/restart-when-idle.sh` | 15 | `39958d51c7845b27` |
 | `terminal/run-tunnel.sh` | 18 | `bef8ac560df5a4df` |
 | `terminal/save-tunnel-key.sh` | 8 | `f43d8533d7294f74` |
-| `terminal/stateless_server.js` | 266 | `78610ab3abaec308` |
+| `terminal/stateless_server.js` | 270 | `6fa73cd2a360c9a2` |
 | `terminal/tests/conpty-worker.test.cjs` | 39 | `aea67d8edb2e59ca` |
 | `terminal/tests/files-tools.test.cjs` | 53 | `8ebf6b8ca740aaad` |
 | `terminal/tests/job-runtime.test.cjs` | 169 | `c9186d06e9a7c7c5` |
@@ -89,7 +90,7 @@
 | `playwright/qa/inspect-direct-tab-ids.mjs` | 44 | `6db1099791c96f04` |
 | `playwright/qa/isolated-chrome-smoke.mjs` | 247 | `5b1cb533494c1ae5` |
 | `playwright/qa/live-agent-smoke.mjs` | 135 | `9622e3e0b10bc70f` |
-| `playwright/restricted-proxy.mjs` | 930 | `06feb9fcbfaa47f0` |
+| `playwright/restricted-proxy.mjs` | 931 | `bdd3d7ddd9f65c82` |
 | `playwright/smoke.mjs` | 66 | `fc3b86bd1bcf3b65` |
 | `playwright/start-tunnel.sh` | 34 | `e7137fc1a191250f` |
 | `playwright/start.sh` | 11 | `26212bcc0ca261da` |
@@ -145,7 +146,7 @@
 | `autosend/preview-check.mjs` | 80 | `d0181e58cf7ef9e4` |
 | `autosend/reconciliation.mjs` | 166 | `0476f93271a06880` |
 | `autosend/schedule.mjs` | 146 | `04445c15bf9cea3d` |
-| `autosend/server.mjs` | 865 | `74f14602d255438a` |
+| `autosend/server.mjs` | 870 | `3f238124d5ebdd45` |
 | `autosend/simulated-browser.mjs` | 172 | `de94c11634d4d9c0` |
 | `autosend/smart-continuation.mjs` | 35 | `4bc9841d3367a1df` |
 | `autosend/smart-v2-browser.mjs` | 82 | `3701df89aa1b5d19` |
@@ -189,7 +190,8 @@
 | `autosend/work-result.mjs` | 164 | `93e507f1d7ab3785` |
 | `messaging/autosend_bridge.py` | 92 | `28ce90c50408da2b` |
 | `messaging/delegated_auth.py` | 91 | `4dd36e8cc57f42a0` |
-| `messaging/hub.py` | 636 | `010bd4e9a29eb5dc` |
+| `messaging/hub.py` | 653 | `6db9601d223146ed` |
+| `messaging/maintenance_gate.py` | 74 | `aaf76cdc570a9235` |
 | `messaging/start.mjs` | 12 | `ae5feb8b2e914508` |
 | `messaging/tests/run_messaging_tests.py` | 8 | `85220335542e6df5` |
 | `messaging/tests/test_autosend_bridge.py` | 82 | `abd51a36a9c1ddc8` |
@@ -251,24 +253,25 @@
 | `windows/app/health-contract.cjs` | 204 | `d0900646ecd47af4` |
 | `windows/app/index.html` | 118 | `b422151d716cf3ff` |
 | `windows/app/local-api.cjs` | 55 | `9a6dc55b1d117c5e` |
-| `windows/app/main.cjs` | 303 | `74bfbfb8a3d4b9ce` |
+| `windows/app/main.cjs` | 326 | `b81e201a6d1885e8` |
 | `windows/app/onboarding.cjs` | 63 | `bc4191e562a54379` |
 | `windows/app/preload.cjs` | 34 | `4fcf1713f29fe030` |
 | `windows/app/project-view.js` | 106 | `8e1c3afca331ccc9` |
 | `windows/app/renderer.js` | 896 | `20d933702f3041a5` |
-| `windows/app/runtime.cjs` | 710 | `c08056f84338b056` |
+| `windows/app/runtime.cjs` | 722 | `d0e46de4f973da8d` |
 | `windows/app/settings.cjs` | 129 | `b3872286f24021ff` |
 | `windows/app/skills.cjs` | 21 | `92cadd2cdc79f687` |
 | `windows/app/style.css` | 205 | `910cb9973fc6d627` |
-| `windows/app/update-handoff.cjs` | 128 | `9e7975fe6a67383c` |
+| `windows/app/update-handoff.cjs` | 128 | `813d3dd5af733020` |
 | `windows/app/update-mailbox.cjs` | 98 | `226cc44e268556a6` |
 | `windows/app/updates.cjs` | 87 | `2f002f3e87959bb7` |
+| `windows/app/upgrade-runner.cjs` | 129 | `a29d43e04de52d0b` |
 | `windows/app/upgrade-safety.cjs` | 128 | `5679b015a83776f7` |
 | `windows/app/upgrade-transaction.cjs` | 138 | `ed6c5fa5ae71784b` |
 | `windows/app/wizard-doctor.cjs` | 15 | `614b75f2736e97d0` |
 | `windows/onboarding_cli.py` | 141 | `3e79b6fab9296723` |
 | `windows/package-lock.json` | 3682 | `27b699630138ddc5` |
-| `windows/package.json` | 185 | `2a3919f584c52201` |
+| `windows/package.json` | 187 | `abfd0c14caf751e4` |
 | `windows/prepare-runtime.py` | 106 | `2a4f75319f0ddac8` |
 | `windows/tests/autosend-browser-tristate.test.cjs` | 104 | `cc97fa368db01d16` |
 | `windows/tests/autosend-hotfix-regression.test.cjs` | 75 | `e88b019755fa8d78` |
@@ -285,6 +288,8 @@
 | `windows/tests/mcp06-health-contract.test.cjs` | 173 | `2c22ae2080c6a661` |
 | `windows/tests/mcp06-health-ui.test.cjs` | 38 | `333abe27e83df0f5` |
 | `windows/tests/mcp06-persistent-restart-budget.test.cjs` | 105 | `42dc9877c40d4b46` |
+| `windows/tests/mcp07-maintenance-services.test.cjs` | 82 | `0eace3c7eab4f5fd` |
+| `windows/tests/mcp07-maintenance-transaction.test.cjs` | 93 | `7bcfba6ff2ae3b0f` |
 | `windows/tests/mcp07-native-handoff.test.cjs` | 135 | `0fd8826ab2b7a014` |
 | `windows/tests/mcp07-transaction.test.cjs` | 102 | `60b6020a062e2898` |
 | `windows/tests/mcp07-upgrade-preflight.test.cjs` | 132 | `8a2ac4738ca3b72c` |
@@ -310,8 +315,8 @@
 | `windows/tests/supervisor.test.cjs` | 91 | `23b086a9d6ad48c2` |
 | `windows/tests/ui-parity.test.cjs` | 156 | `8a6bd601e1b31940` |
 | `windows/tests/updates.test.cjs` | 73 | `5944c567cb741ed7` |
-| `windows/verify-build.py` | 121 | `8bafb1c3c923590b` |
+| `windows/verify-build.py` | 121 | `1d00be46ec077a96` |
 
-Всего файлов в выбранном source-only срезе: **305**.
+Всего файлов в выбранном source-only срезе: **310**.
 
 Важно: отсутствие файла в этом инвентаре не доказывает отсутствие выполняемого кода где-либо на диске. Исторические или генерируемые компоненты намеренно исключены; для публичного исходного архива требуется отдельный полный аудит tree.

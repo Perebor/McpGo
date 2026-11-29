@@ -54,7 +54,7 @@ function createUpdateHandoff({profile,preflight,fingerprint,hold,confirmHeld,req
    Number.isSafeInteger(p.leaseUntil)&&p.leaseUntil-now()>=MIN_LEASE&&p.leaseUntil-now()<=MAX_LEASE;
  }
  const sameProof=(a,b)=>validProof(a)&&validProof(b)&&a.generation===b.generation&&a.hostPid===b.hostPid&&a.backendPid===b.backendPid&&a.leaseUntil===b.leaseUntil;
- const ready=async()=>{const p=await preflight();return p?.status==='READY_FOR_BACKUP'?'READY':p?.status==='BLOCKED'?'BLOCKED':'UNKNOWN'};
+ const ready=async key=>{const p=await preflight(key);return p?.status==='READY_FOR_BACKUP'?'READY':p?.status==='BLOCKED'?'BLOCKED':'UNKNOWN'};
  const fp=()=>{const f=fingerprint();if(!/^[a-f0-9]{64}$/.test(f||''))throw Error('STATE_FINGERPRINT_UNKNOWN');return f};
  return {
   async handle(input){
@@ -75,7 +75,7 @@ function createUpdateHandoff({profile,preflight,fingerprint,hold,confirmHeld,req
      write(key,'RESERVED','PREFLIGHT_PENDING',null,true);
      let attemptedHold=false;
      try{
-      const state=await ready();
+      const state=await ready(key);
       if(state!=='READY')return write(key,state,'PREFLIGHT_NOT_READY');
       const before=fp();
       // Once hold is attempted, a lost response never permits another hold.
@@ -83,7 +83,7 @@ function createUpdateHandoff({profile,preflight,fingerprint,hold,confirmHeld,req
       const h=await hold();
       const p=await confirmHeld();
       if(h?.status!=='HELD'||!validProof(p)||h.leaseUntil!==p.leaseUntil||
-         await ready()!=='READY'||fp()!==before)throw Error('HANDOFF_UNCONFIRMED');
+         await ready(key)!=='READY'||fp()!==before)throw Error('HANDOFF_UNCONFIRMED');
       active={key,proof:p,fingerprint:before,uncertain:false};
       return write(key,'HELD','HOST_AUTHENTICATED',p.leaseUntil);
      }catch{
@@ -95,9 +95,9 @@ function createUpdateHandoff({profile,preflight,fingerprint,hold,confirmHeld,req
     if(!old||old.status!=='HELD'||old.controller!==instance||!active||active.key!==key||active.uncertain)
      return rejected('BLOCKED','NO_CURRENT_HANDOFF');
     try{
-     if(await ready()!=='READY'||fp()!==active.fingerprint)throw Error('STATE_CHANGED');
+     if(await ready(key)!=='READY'||fp()!==active.fingerprint)throw Error('STATE_CHANGED');
      const p=await confirmHeld();
-     if(!sameProof(active.proof,p)||await ready()!=='READY'||fp()!==active.fingerprint)throw Error('HANDOFF_CHANGED');
+     if(!sameProof(active.proof,p)||await ready(key)!=='READY'||fp()!==active.fingerprint)throw Error('HANDOFF_CHANGED');
     }catch{
      active={key,uncertain:true};
      return write(key,'BLOCKED','EXIT_PREFLIGHT_CHANGED');

@@ -1,6 +1,8 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import path from 'node:path';
+import gateModule from '../terminal/maintenance-gate.cjs';
+const maintenance=gateModule.configuredGate();
 import {deliverViaPlaywright,reconcileViaPlaywright,observeExistingChat} from './delivery.mjs';
 import {probeBrowserHealth} from './browser-health.mjs';
 import {safeEvidence,explainEvidence} from './chat-state.mjs';
@@ -52,6 +54,7 @@ const tabRecovery=new PersistentTabRecovery({
 });
 let lastTabRecoveryCheck=0;
 const CHECK_MS=Number(process.env.MCPHUB_AUTOSEND_CHECK_MS||10000);
+const bootClaim=maintenance?.enter('autosend-boot');
 const CONTROL_TOKEN=getOrCreateControlToken();
 const db=readState();
 // Capture the last durable state BEFORE startup recovery: both migration and
@@ -91,6 +94,7 @@ function persist(){
  catch{usageLedgerFault='LEDGER_SYNC_UNAVAILABLE';}
 }
 persist();
+bootClaim?.();
 function now(){return new Date().toISOString()}
 function find(id){const t=db.tasks.find(t=>t.id===id);if(!t)throw Error('Расписание не найдено.');
  if(t.handoff_archived_at)throw Error('Чат архивирован при передаче контекста: повторный запуск запрещён.');return t}
@@ -793,7 +797,7 @@ async function runScheduled(){
  }
 }
 
-const server=http.createServer(async(req,res)=>{
+const server=http.createServer(gateModule.guardedHandler(maintenance,'autosend-http',async(req,res)=>{
  const host=req.headers.host;
  if(![`127.0.0.1:${PORT}`,`localhost:${PORT}`].includes(host))
   return reply(res,403,{error:'Only local host'});
@@ -831,11 +835,12 @@ const server=http.createServer(async(req,res)=>{
  } catch(e) {
   return reply(res,400,{error:String(e.message||e).slice(0,500)});
  }
-});
+},req=>req.method==='GET'&&req.url==='/api/status',res=>reply(res,503,{error:'MAINTENANCE_ACTIVE_OR_UNKNOWN'})));
 server.listen(PORT,'127.0.0.1',()=>console.log('McpGo AutoSend Playwright Extension API on 127.0.0.1:'+PORT));
 let schedulerTickRunning=false;
 async function schedulerTick(){
  if(schedulerTickRunning)return;
+ let release;try{release=maintenance?.enter('autosend-tick')}catch{return}
  schedulerTickRunning=true;
  try{
   expireAmbiguous();
@@ -853,7 +858,7 @@ async function schedulerTick(){
    if(managedBrowserAvailable())await monitorContinuations();
   }
   if(finalizeForcedRemovals(db))persist();
- } finally{schedulerTickRunning=false}
+ } finally{schedulerTickRunning=false;release?.()}
 }
 const timer=setInterval(()=>{
  void schedulerTick().catch(()=>{
