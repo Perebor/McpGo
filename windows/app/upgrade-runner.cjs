@@ -19,7 +19,8 @@ function separate(paths){
   if(a===b||a.startsWith(b+path.sep)||b.startsWith(a+path.sep))throw Error('UPGRADE_PATH_OVERLAP');
  }
 }
-function treeManifest(root){
+const BROWSER_LEASE_RELATIVE="AutoSend/browser-generation.json";
+function treeManifest(root,{omitBrowserLease=false}={}){
  root=directory(root);const rows=[];let total=0;
  function visit(relative){
   const dir=relative?path.join(root,...relative.split('/')):root;
@@ -28,6 +29,12 @@ function treeManifest(root){
    if(!name||name==='.'||name==='..'||/[\\/:]/.test(name))throw Error('UPGRADE_PATH_UNTRUSTED');
    const rel=relative?relative+'/'+name:name,file=path.join(dir,name),s=fs.lstatSync(file);
    if(s.isSymbolicLink())throw Error('UPGRADE_PATH_UNTRUSTED');
+   // Only the exact legacy managed-host lease is volatile. Never omit any
+   // other entry, even a temporary file or an unexpected directory here.
+   if(omitBrowserLease&&rel===BROWSER_LEASE_RELATIVE){
+    if(!s.isFile()||s.nlink!==1||s.size>4096)throw Error('UPGRADE_LEASE_UNTRUSTED');
+    continue;
+   }
    if(s.isDirectory()){rows.push({name:rel,kind:'directory'});visit(rel)}
    else{
     if(!s.isFile()||s.nlink!==1||s.size>1024*1024*1024)throw Error('UPGRADE_FILE_UNTRUSTED');
@@ -45,7 +52,7 @@ function treeManifest(root){
  rows.sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
  return {version:1,digest:sha(JSON.stringify(rows)),files:rows};
 }
-function verifiedCopy(source,dest,manifest){
+function verifiedCopy(source,dest,manifest,{omitBrowserLease=false}={}){
  if(exists(dest))throw Error('UPGRADE_DESTINATION_EXISTS');
  fs.mkdirSync(dest,{mode:0o700});
  for(const r of manifest.files){
@@ -53,7 +60,7 @@ function verifiedCopy(source,dest,manifest){
   if(r.kind==='directory')fs.mkdirSync(target,{mode:0o700});
   else fs.copyFileSync(src,target,fs.constants.COPYFILE_EXCL);
  }
- if(treeManifest(dest).digest!==manifest.digest||treeManifest(source).digest!==manifest.digest)throw Error('UPGRADE_BACKUP_INTEGRITY');
+ if(treeManifest(dest).digest!==manifest.digest||treeManifest(source,{omitBrowserLease}).digest!==manifest.digest)throw Error('UPGRADE_BACKUP_INTEGRITY');
 }
 function persist(file,value){
  const tmp=file+'.'+crypto.randomUUID()+'.tmp',fd=fs.openSync(tmp,'wx',0o600);

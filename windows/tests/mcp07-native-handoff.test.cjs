@@ -133,3 +133,27 @@ test('mailbox ignores expired and wrong-controller requests without side effects
  const file=path.join(f.profile,'UpgradeHandoff','Inbox',b+'.prepare.json');const raw=JSON.parse(fs.readFileSync(file,'utf8'));raw.controller=id();fs.writeFileSync(file,JSON.stringify(raw));
  await m.poll();assert.equal(calls.length,0);
 });
+test('native coordinator mailbox client submits each phase once and requires fresh matching receipts',async t=>{
+ const {startUpdateMailbox,createUpdateMailboxClient}=require('../app/update-mailbox.cjs');
+ const f=fixture(t),key=id();const mailbox=startUpdateMailbox({profile:f.profile,handle:r=>f.controller.handle(r),intervalMs:10});t.after(()=>mailbox.close());
+ const client=createUpdateMailboxClient(f.profile,key,{timeoutMs:1000,pollMs:10});
+ const p=await client.prepare();assert.equal(p.status,'HELD');assert.equal(f.state.holdCalls,1);
+ await assert.rejects(client.prepare(),/ALREADY_ATTEMPTED/);
+ const x=await client.exit();assert.equal(x.status,'EXIT_REQUESTED');assert.equal(x.controller,p.controller);assert.equal(f.state.quitCalls,1);
+ await assert.rejects(client.exit(),/ALREADY_ATTEMPTED/);
+});
+test('native coordinator does not replay a queued phase when the receipt never arrives',async t=>{
+ const {startUpdateMailbox,createUpdateMailboxClient}=require('../app/update-mailbox.cjs');
+ const f=fixture(t),key=id();let claims=0;const mailbox=startUpdateMailbox({profile:f.profile,handle:async()=>{claims++},intervalMs:10});t.after(()=>mailbox.close());
+ const client=createUpdateMailboxClient(f.profile,key,{timeoutMs:100,pollMs:10});
+ await assert.rejects(client.prepare(),/RECEIPT_TIMEOUT/);assert.equal(claims,1);
+ await assert.rejects(client.prepare(),/ALREADY_ATTEMPTED/);await assert.rejects(client.exit(),/HOLD_UNCONFIRMED/);assert.equal(claims,1);
+});
+
+test('native coordinator rejects controller replacement after HELD without queueing exit',async t=>{
+ const {startUpdateMailbox,createUpdateMailboxClient}=require('../app/update-mailbox.cjs');
+ const f=fixture(t),key=id();const original=startUpdateMailbox({profile:f.profile,handle:r=>f.controller.handle(r),intervalMs:10});t.after(()=>original.close());
+ const client=createUpdateMailboxClient(f.profile,key,{timeoutMs:1000,pollMs:10});assert.equal((await client.prepare()).status,'HELD');original.close();
+ let claims=0;const next=startUpdateMailbox({profile:f.profile,handle:async()=>{claims++},intervalMs:10});t.after(()=>next.close());
+ await assert.rejects(client.exit(),/CONTROLLER_CHANGED/);assert.equal(claims,0);assert.equal(f.state.quitCalls,0);
+});

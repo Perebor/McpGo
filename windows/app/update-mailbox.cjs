@@ -41,10 +41,11 @@ function atomicallyPublish(file,obj,replace=false){
   else fs.linkSync(tmp,file); // exclusive publication of complete bytes on local NTFS
  }finally{if(fs.existsSync(tmp))fs.unlinkSync(tmp)}
 }
-function submitUpdateRequest(profile,input,{now=Date.now}={}){
+function submitUpdateRequest(profile,input,{now=Date.now,expectedMarker=null}={}){
  const req=validateHandoffRequest(input);if(!req)throw Error('INVALID_UPDATE_HANDOFF_ARGUMENTS');
  let p,m;
  try{p=paths(profile);m=markerRead(p)}catch{throw Error('CONTROLLER_UNAVAILABLE')}
+ if(expectedMarker&&(m.controller!==expectedMarker.controller||m.pid!==expectedMarker.pid))throw Error('CONTROLLER_CHANGED');
  const time=now();
  if(m.updatedAt>time||time-m.updatedAt>MAX_AGE)throw Error('CONTROLLER_UNAVAILABLE');
  const name=req.requestId+'.'+req.phase+'.json',claim=path.join(p.claimed,name),file=path.join(p.inbox,name);
@@ -95,4 +96,44 @@ function startUpdateMailbox({profile,handle,now=Date.now,intervalMs=1000}){
  timer=setInterval(()=>{void poll()},intervalMs);timer.unref?.();
  return {poll,close};
 }
-module.exports={startUpdateMailbox,submitUpdateRequest};
+// External same-user coordinator: one submission per phase; only receipt
+// polling is repeatable. This grants no installer or process authority.
+function createUpdateMailboxClient(profile,requestId,{timeoutMs=12000,pollMs=50}={}){
+ if(!UUID.test(requestId||'')||!Number.isInteger(timeoutMs)||timeoutMs<100||timeoutMs>60000||!Number.isInteger(pollMs)||pollMs<10||pollMs>1000)throw Error('INVALID_UPDATE_CLIENT');
+ let marker,held;const attempted=new Set();
+ const receipt=()=>{
+  const p=paths(profile),file=path.join(p.dir,requestId+'.json');
+  let stat;try{stat=fs.lstatSync(file)}catch(e){if(e.code==='ENOENT')return null;throw e}
+  if(stat.nlink!==1)throw Error('RECEIPT_UNTRUSTED');
+  const r=readJson(file),time=Date.parse(r?.time||'');
+  if(r?.version!==1||r.requestId!==requestId||!UUID.test(r.controller||'')||r.canInstall!==false||!['RESERVED','HELD','EXIT_REQUESTED','BLOCKED','UNKNOWN'].includes(r.status)||!Number.isFinite(time)||time>Date.now()+1000)throw Error('RECEIPT_UNTRUSTED');
+  return r;
+ };
+ async function phase(name){
+  if(attempted.has(name))throw Error('ALREADY_ATTEMPTED');
+  if(name==='exit'&&!held)throw Error('HOLD_UNCONFIRMED');
+  attempted.add(name);
+  const old=receipt();
+  if(name==='prepare'){
+   if(old)throw Error('ALREADY_RESERVED');
+   marker=markerRead(paths(profile));
+  }else if(!old||old.status!=='HELD'||old.controller!==held.controller||old.leaseUntil!==held.leaseUntil)throw Error('HOLD_UNCONFIRMED');
+  const req={version:1,kind:'mcpgo-update-handoff',requestId,phase:name};
+  if(submitUpdateRequest(profile,req,{expectedMarker:marker}).status!=='QUEUED')throw Error('SUBMISSION_UNKNOWN');
+  const end=performance.now()+timeoutMs;
+  while(performance.now()<end){
+   const r=receipt();
+   if(r){
+    if(name==='exit'&&r.controller!==held.controller)throw Error('CONTROLLER_CHANGED');
+    if(['BLOCKED','UNKNOWN'].includes(r.status))return r;
+    if(name==='prepare'&&r.status==='HELD'){held=r;return r}
+    if(name==='exit'&&r.status==='EXIT_REQUESTED')return r;
+    if(name==='prepare'&&r.status==='EXIT_REQUESTED')throw Error('RECEIPT_UNTRUSTED');
+   }
+   await new Promise(resolve=>setTimeout(resolve,pollMs));
+  }
+  throw Error('RECEIPT_TIMEOUT');
+ }
+ return Object.freeze({prepare:()=>phase('prepare'),exit:()=>phase('exit')});
+}
+module.exports={startUpdateMailbox,submitUpdateRequest,createUpdateMailboxClient};

@@ -136,3 +136,39 @@ test('registered rollback refuses host identity drift during expensive scope val
  f.standard.scope=async()=>{if(verifying)f.host.pid=999;return true};
  const r=await runHandoffUpgrade(f.opts);assert.equal(r.status,'RECOVERY_REQUIRED');assert.equal(r.reason,'STANDARD_ROLLBACK_HOST_UNKNOWN');assert.deepEqual(f.calls,['install']);assert.equal(f.gate.blocked(),true);
 });
+
+function sameProfileRegistered(t){
+ const f=registered(t);f.standard.hostRuntime=f.profile;f.standard.profileMode='retained-browser-lease-v1';
+ const auto=path.join(f.profile,'AutoSend');fs.mkdirSync(auto);fs.writeFileSync(path.join(auto,'tasks.json'),'durable receipts');
+ const lease=path.join(auto,'browser-generation.json');
+ const publish=()=>fs.writeFileSync(lease,JSON.stringify({version:1,managed:true,generation:f.host.generation,pid:f.host.pid,leaseUntil:f.host.leaseUntil}));
+ publish();f.opts.adoptHost=async()=>{f.state.adopt++;f.host.leaseUntil+=1000;publish();return {...f.host}};
+ return {...f,lease,publish};
+}
+test('registered same-profile upgrade separates only the proven mutable lease and preserves durable files',async t=>{
+ const f=sameProfileRegistered(t);const r=await runHandoffUpgrade(f.opts);
+ assert.equal(r.status,'VERIFIED');assert.equal(f.gate.blocked(),false);assert.equal(f.state.adopt,1);
+ assert.equal(fs.existsSync(path.join(f.backup,'profile','AutoSend','browser-generation.json')),false);
+ assert.equal(fs.readFileSync(path.join(f.backup,'profile','AutoSend','tasks.json'),'utf8'),'durable receipts');
+ assert.equal(JSON.parse(fs.readFileSync(f.lease)).leaseUntil,f.host.leaseUntil);
+});
+test('registered same-profile rollback still rejects mutation of durable AutoSend data',async t=>{
+ const f=sameProfileRegistered(t);const execute=f.standard.execute;
+ f.standard.execute=async args=>{const r=await execute(args);fs.appendFileSync(path.join(f.profile,'AutoSend','tasks.json'),'changed');return r};
+ const r=await runHandoffUpgrade(f.opts);assert.equal(r.status,'RECOVERY_REQUIRED');assert.deepEqual(f.calls,['install']);assert.equal(f.gate.blocked(),true);
+});
+test('registered same-profile refuses mismatched lease proof before hold',async t=>{
+ const f=sameProfileRegistered(t);fs.writeFileSync(f.lease,JSON.stringify({version:1,managed:true,generation:f.host.generation,pid:999,leaseUntil:f.host.leaseUntil}));
+ const r=await runHandoffUpgrade(f.opts);assert.equal(r.status,'BLOCKED');assert.equal(f.state.prepare,0);assert.deepEqual(f.calls,[]);
+});
+test('registered same-profile rollback retains host and does not restore stale lease bytes',async t=>{
+ const f=sameProfileRegistered(t);f.opts.verifyInstalled=async()=>false;
+ const r=await runHandoffUpgrade(f.opts);assert.equal(r.status,'ROLLED_BACK');assert.deepEqual(f.calls,['install','rollback']);assert.equal(f.gate.blocked(),false);
+ assert.equal(JSON.parse(fs.readFileSync(f.lease)).leaseUntil,f.host.leaseUntil);assert.equal(fs.existsSync(path.join(f.backup,'profile','AutoSend','browser-generation.json')),false);
+});
+
+test('native registered bridge refuses unbound BrowserService client before any maintenance or installer action',async t=>{
+ const {runNativeRegisteredUpgrade}=require('../app/upgrade-orchestrator.cjs');const f=registered(t);
+ const result=await runNativeRegisteredUpgrade({...f.opts,browserClient:{inspect:async()=>f.host,attach:async()=>f.host},waitForControllerExit:async()=>true});
+ assert.equal(result.status,'BLOCKED');assert.equal(result.reason,'NATIVE_ADAPTER_INVALID');assert.equal(f.gate.blocked(),false);assert.equal(f.state.prepare,0);assert.deepEqual(f.calls,[]);
+});

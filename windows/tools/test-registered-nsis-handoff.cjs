@@ -7,7 +7,7 @@ const {DatabaseSync}=require('node:sqlite');
 const {FIXTURE}=require('./nsis-fixture-config.cjs');
 const {createGate}=require('../../terminal/maintenance-gate.cjs');
 const {treeManifest}=require('../app/upgrade-runner.cjs');
-const {runHandoffUpgrade,fileDigest}=require('../app/upgrade-orchestrator.cjs');
+const {runHandoffUpgrade,runNativeRegisteredUpgrade,fileDigest}=require('../app/upgrade-orchestrator.cjs');
 const {BrowserServiceClient}=require('../app/browser-service.cjs');
 const {submitUpdateRequest}=require('../app/update-mailbox.cjs');
 const root='E:\\McpGo-builds\\registered-nsis-handoff-20261129',install=FIXTURE.install;
@@ -67,13 +67,21 @@ async function installer(tag,phase){
  fs.writeFileSync(path.join(root,phase+'.exit.json'),JSON.stringify({exitCode:r.exitCode}),{flag:'wx'});
  return r;
 }
-async function scenario(from,to,forceFailure,digests,suffix=''){
+async function scenario(from,to,forceFailure,digests,suffix='',shared=false){
  const name=from+'-to-'+to+(forceFailure?'-forced-rollback':'-success')+suffix,dir=path.join(root,name);fs.mkdirSync(dir);
- const profile=path.join(dir,'profile'),hostRuntime=path.join(dir,'host'),resource=path.join(dir,'host-resources'),gateRoot=path.join(dir,'gate'),journalRoot=path.join(dir,'journal'),backup=path.join(dir,'backup');
- for(const d of [profile,hostRuntime,resource,gateRoot,journalRoot])fs.mkdirSync(d);
- fs.writeFileSync(path.join(profile,'tasks.json'),JSON.stringify({tasks:[{id:'fixture',enabled:false,delivery_count:13}]}));
- const dbfile=path.join(profile,'usage.sqlite3'),db=new DatabaseSync(dbfile);db.exec("CREATE TABLE receipts(id TEXT PRIMARY KEY);INSERT INTO receipts VALUES('fixture')");db.close();
- const dh=hash(dbfile),th=hash(path.join(profile,'tasks.json'));
+ const profile=path.join(dir,'profile'),hostRuntime=shared?profile:path.join(dir,'host'),resource=path.join(dir,'host-resources'),gateRoot=path.join(dir,'gate'),journalRoot=path.join(dir,'journal'),backup=path.join(dir,'backup');
+ for(const d of new Set([profile,hostRuntime,resource,gateRoot,journalRoot]))fs.mkdirSync(d);
+ const taskfile=path.join(profile,shared?'AutoSend/tasks.json':'tasks.json');
+ if(shared){
+  fs.mkdirSync(path.join(profile,'AutoSend'));fs.mkdirSync(path.join(profile,'Messaging'));fs.mkdirSync(path.join(profile,'browser-artifacts','autosend'),{recursive:true});
+  fs.writeFileSync(path.join(profile,'AutoSend','control-token'),'synthetic-control-token');fs.writeFileSync(path.join(profile,'AutoSend','message-key'),'synthetic-message-key');
+  fs.writeFileSync(path.join(profile,'settings.json'),JSON.stringify({fixture:true,paused:true}));
+  fs.writeFileSync(path.join(profile,'AutoSend','tab-consent.json'),JSON.stringify({fixture:true}));
+  const messages=new DatabaseSync(path.join(profile,'Messaging','messages.sqlite3'));messages.exec("CREATE TABLE messages(id TEXT PRIMARY KEY);INSERT INTO messages VALUES('synthetic')");messages.close();
+ }
+ fs.writeFileSync(taskfile,JSON.stringify({tasks:[{id:'fixture',enabled:false,delivery_count:13}]}));
+ const dbfile=path.join(profile,shared?'AutoSend/usage.sqlite3':'usage.sqlite3'),db=new DatabaseSync(dbfile);db.exec("CREATE TABLE receipts(id TEXT PRIMARY KEY);INSERT INTO receipts VALUES('fixture')");db.close();
+ const dh=hash(dbfile),th=hash(taskfile);
  const cli=path.join(resource,'playwright','node_modules','@playwright','mcp','cli.js');fs.mkdirSync(path.dirname(cli),{recursive:true});fs.mkdirSync(path.join(resource,'node'));
  fs.copyFileSync(process.execPath,path.join(resource,'node','node.exe'));
  fs.writeFileSync(cli,"const http=require('node:http');const a=process.argv;const p=Number(a[a.indexOf('--port')+1]);http.createServer((q,r)=>r.end(JSON.stringify({pid:process.pid}))).listen(p,'127.0.0.1');");
@@ -81,23 +89,24 @@ async function scenario(from,to,forceFailure,digests,suffix=''){
  const config={resourceRoot:resource,userData:hostRuntime,token:'synthetic-registered-nsis-fixture-only',
  args:['--host','127.0.0.1','--port',String(p),'--extension','--background','--shared-browser-context'],
  environment:{PLAYWRIGHT_MCP_SESSION_NAME:'MCPGO AutoSend',PLAYWRIGHT_MCP_SESSION_COLOR:'blue'},leaseMs:120000,holdMs:600000};
- const script=path.join(dir,'controller.cjs'),modules=Object.fromEntries(['browser-service','update-handoff','update-mailbox'].map(n=>[n,path.resolve(__dirname,'../app/'+n+'.cjs')]));
+ const script=path.join(dir,'controller.cjs'),modules=Object.fromEntries(['browser-service','update-handoff','update-mailbox','upgrade-safety'].map(n=>[n,path.resolve(__dirname,'../app/'+n+'.cjs')]));
  fs.writeFileSync(script,[
  "const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');",
  "const {BrowserServiceClient}=require("+JSON.stringify(modules['browser-service'])+");",
  "const {createUpdateHandoff}=require("+JSON.stringify(modules['update-handoff'])+");",
+ "const {snapshotSensitiveState}=require("+JSON.stringify(modules['upgrade-safety'])+");",
  "const {startUpdateMailbox}=require("+JSON.stringify(modules['update-mailbox'])+");",
  "const {createGate}=require("+JSON.stringify(path.resolve(__dirname,'../../terminal/maintenance-gate.cjs'))+");",
- "const {config,profile,gateRoot}=JSON.parse(process.env.FIXTURE_CONFIG);",
+ "const {config,profile,gateRoot,shared,taskfile}=JSON.parse(process.env.FIXTURE_CONFIG);",
  "(async()=>{const gate=createGate(gateRoot),client=new BrowserServiceClient(config),first=await client.ensure();let mailbox;",
- "const c=createUpdateHandoff({profile,preflight:async id=>({status:gate.drainedFor(id)?'READY_FOR_BACKUP':'BLOCKED'}),fingerprint:()=>crypto.createHash('sha256').update(fs.readFileSync(path.join(profile,'tasks.json'))).digest('hex'),",
+ "const c=createUpdateHandoff({profile,preflight:async id=>({status:gate.drainedFor(id)?'READY_FOR_BACKUP':'BLOCKED'}),fingerprint:()=>crypto.createHash('sha256').update(shared?JSON.stringify(snapshotSensitiveState(profile)):fs.readFileSync(taskfile)).digest('hex'),",
  "hold:async()=>{const h=await client.hold(first.generation);return {status:'HELD',leaseUntil:h.leaseUntil}},",
  "confirmHeld:async()=>{const h=await client.inspect();return {generation:h.generation,hostPid:h.hostPid,backendPid:h.pid,leaseUntil:h.leaseUntil}},",
  "requestQuit:()=>setImmediate(()=>{mailbox.close();process.exit(0)})});",
  "mailbox=startUpdateMailbox({profile,handle:r=>c.handle(r),intervalMs:50});fs.writeFileSync(path.join(profile,'fixture-ready.json'),JSON.stringify(first));setInterval(()=>{},1000);",
  "})().catch(e=>{console.error(e.message);process.exitCode=1});"
  ].join('\n'));
- const controller=run(process.execPath,[script],{FIXTURE_CONFIG:JSON.stringify({config,profile,gateRoot})});let client=new BrowserServiceClient(config),before;
+ const controller=run(process.execPath,[script],{FIXTURE_CONFIG:JSON.stringify({config,profile,gateRoot,shared,taskfile})});let client=new BrowserServiceClient(config),before;
  try{
   before=await wait(()=>json(path.join(profile,'fixture-ready.json')),x=>x.state==='READY');
   const backend=async()=>await (await fetch('http://127.0.0.1:'+p)).json();
@@ -105,7 +114,7 @@ async function scenario(from,to,forceFailure,digests,suffix=''){
   const request=async phase=>{assert.equal(submitUpdateRequest(profile,{version:1,kind:'mcpgo-update-handoff',requestId,phase}).status,'QUEUED');return wait(()=>json(path.join(profile,'UpgradeHandoff',requestId+'.json')),x=>['BLOCKED','UNKNOWN',phase==='prepare'?'HELD':'EXIT_REQUESTED'].includes(x.status))};
   const calls=[];
   const opts={gate,profile,install,candidate:payload(to),backup,journalRoot,requestId,artifact:exe(to),artifactSha:sha[to],expectedInstalled:digests[from],expectedCandidate:digests[to],
-   preflight:async()=>gate.drainedFor(requestId)&&hash(path.join(profile,'tasks.json'))===th&&hash(dbfile)===dh,
+   preflight:async()=>gate.drainedFor(requestId)&&hash(taskfile)===th&&hash(dbfile)===dh,
    inspectHost:()=>client.inspect(),prepare:()=>request('prepare'),
    exit:async()=>{const receipt=await request('exit');assert.equal((await controller.done).exitCode,0);return receipt},
    proveOffline:async()=>controller.p.exitCode===0,
@@ -119,12 +128,21 @@ async function scenario(from,to,forceFailure,digests,suffix=''){
     verifyRegistration:async tag=>exactRegistration(tag==='old'?from:to),
     execute:async({artifact,phase})=>{try{assert.equal(gate.blocked(),true);assert.throws(()=>gate.enter('autosend'),/MAINTENANCE/);assert.equal(treeManifest(path.join(backup,'installed')).digest,digests[from]);const tag=phase==='install'?to:from;assert.equal(artifact,exe(tag));calls.push(phase);const r=await installer(tag,name+'-'+phase);assert.equal((await backend()).pid,before.pid);return r}catch(e){console.error('FIXTURE_EXECUTE_ERROR',e.message);throw e}}}
   };
-  const result=await runHandoffUpgrade(opts);assert.equal(result.status,forceFailure?'ROLLED_BACK':'VERIFIED',JSON.stringify(result));
+  const result=shared?await runNativeRegisteredUpgrade({...opts,browserClient:client,waitForControllerExit:async()=>{const r=await controller.done;return r.exitCode===0&&r.signal===null}}):await runHandoffUpgrade(opts);assert.equal(result.status,forceFailure?'ROLLED_BACK':'VERIFIED',JSON.stringify(result));
   assert.deepEqual(calls,forceFailure?['install','rollback']:['install']);assert.equal(verifyPayload(forceFailure?from:to),digests[forceFailure?from:to]);
-  assert.equal(hash(dbfile),dh);assert.equal(hash(path.join(profile,'tasks.json')),th);assert.equal(gate.blocked(),false);
+  assert.equal(hash(dbfile),dh);assert.equal(hash(taskfile),th);assert.equal(gate.blocked(),false);
   const after=await client.inspect();assert.equal(after.hostPid,before.hostPid);assert.equal(after.pid,before.pid);assert.equal(after.generation,before.generation);assert.equal((await backend()).pid,before.pid);
+  if(shared){
+   const manifest=json(path.join(backup,'manifest.json'));
+   assert.equal(manifest.profileMode,'retained-browser-lease-v1');
+   assert.equal(treeManifest(profile,{omitBrowserLease:true}).digest,manifest.profile.digest);
+   assert.equal(treeManifest(path.join(backup,'profile')).digest,manifest.profile.digest);
+   assert.equal(fs.existsSync(path.join(backup,'profile','AutoSend','browser-generation.json')),false);
+   assert.equal(json(path.join(profile,'AutoSend','browser-generation.json')).leaseUntil,after.leaseUntil);
+   const md=new DatabaseSync(path.join(profile,'Messaging','messages.sqlite3'),{readOnly:true});assert.equal(md.prepare('PRAGMA integrity_check').get().integrity_check,'ok');md.close();
+  }
   const rd=new DatabaseSync(dbfile,{readOnly:true});assert.equal(rd.prepare('PRAGMA integrity_check').get().integrity_check,'ok');rd.close();
-  const proof={name,status:result.status,hostPid:after.hostPid,backendPid:after.pid,generation:after.generation,calls,profilePreserved:true,registryVerified:true,requestId};
+  const proof={name,status:result.status,hostPid:after.hostPid,backendPid:after.pid,generation:after.generation,calls,profilePreserved:true,registryVerified:true,sharedProfile:shared,nativeBridge:shared,requestId};
   fs.writeFileSync(path.join(dir,'result.json'),JSON.stringify(proof,null,2),{flag:'wx'});console.log(JSON.stringify(proof));
  }finally{
   // Only owned fixture controller/host; preserve all evidence if any failure.
@@ -133,7 +151,24 @@ async function scenario(from,to,forceFailure,digests,suffix=''){
  }
 }
 (async()=>{
- assert.equal(process.platform,'win32');const mode=process.argv[2];assert.ok(['--run-isolated','--continue-reconciled-v1','--diagnose-reconciled-v2'].includes(mode));assert.equal(process.argv.length,3);
+ assert.equal(process.platform,'win32');const mode=process.argv[2];assert.ok(['--run-isolated','--continue-reconciled-v1','--diagnose-reconciled-v2','--same-profile-v1'].includes(mode));assert.equal(process.argv.length,3);
+ if(mode==='--same-profile-v1'){
+  const digests=json(path.join(root,'pinned-installed-trees.json'));
+  for(const [name,status,old] of [['v2-to-v1-forced-rollback-diagnostic-20261129b','ROLLED_BACK','v2'],['v2-to-v1-success-diagnostic-20261129b','VERIFIED','v2']]){
+   const prior=path.join(root,name),result=json(path.join(prior,'result.json')),manifest=json(path.join(prior,'backup','manifest.json'));
+   assert.equal(result.status,status);assert.equal(treeManifest(path.join(prior,'backup','installed')).digest,digests[old]);
+   assert.equal(treeManifest(path.join(prior,'profile')).digest,manifest.profile.digest);assert.equal(treeManifest(path.join(prior,'backup','profile')).digest,manifest.profile.digest);
+   assert.equal(fs.existsSync(path.join(prior,'gate','maintenance.json')),false);
+   const revoked=json(path.join(prior,'host','AutoSend','browser-generation.json'));assert.equal(revoked.pid,0);assert.equal(revoked.leaseUntil,0);
+  }
+  assert.equal(scope(),true);assert.equal(stopped(),true);assert.equal(verifyPayload('v1'),digests.v1);
+  const proc=ps("$prefix="+q(root+'\\')+";$p=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)});$p.Count");assert.equal(proc,'0');
+  await scenario('v1','v2',true,digests,'-same-profile-20261129c',true);
+  assert.equal(verifyPayload('v1'),digests.v1);
+  await scenario('v1','v2',false,digests,'-same-profile-20261129c',true);
+  assert.equal(verifyPayload('v2'),digests.v2);assert.equal(scope(),true);assert.equal(stopped(),true);
+  console.log('REGISTERED_NSIS_SAME_PROFILE_NATIVE_VERIFIED');return;
+ }
  if(mode==='--diagnose-reconciled-v2'){
   // New requests, not a replay of either unresolved handoff. Preserve both old
   // fences and prove the latest installed effect and stopped fixture processes.

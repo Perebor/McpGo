@@ -46,6 +46,18 @@ function proof(p,minLease=10000){
 function sameHost(a,b,minLease=10000){
  return proof(b,minLease)&&a.generation===b.generation&&a.hostPid===b.hostPid&&a.pid===b.pid;
 }
+// A retained legacy host still publishes its lease at this fixed profile path.
+// This proof is deliberately separate from the durable profile digest.
+function profileLeaseMatches(profile,host){
+ try{
+  const dir=exactPath(path.join(profile,'AutoSend'),'directory');
+  const file=exactPath(path.join(dir,'browser-generation.json'),'file');
+  const st=fs.lstatSync(file);
+  if(st.nlink!==1||st.size>4096)return false;
+  const v=JSON.parse(fs.readFileSync(file,'utf8'));
+  return Object.keys(v).sort().join(',')==='generation,leaseUntil,managed,pid,version'&&v.version===1&&v.managed===true&&v.generation===host.generation&&v.pid===host.pid&&v.leaseUntil===host.leaseUntil;
+ }catch{return false;}
+}
 function receipt(r,id,status){
  return r?.version===1&&r.requestId===id&&UUID.test(r.controller||'')&&r.status===status&&r.canInstall===false&&Number.isSafeInteger(r.leaseUntil)&&r.leaseUntil-Date.now()>=60000&&r.leaseUntil-Date.now()<=900000;
 }
@@ -59,6 +71,7 @@ async function runHandoffUpgrade(opts={}){
  const {gate,requestId,artifactSha,expectedInstalled,expectedCandidate,preflight,inspectHost,prepare,exit,proveOffline,stage,proveInstallerStopped,compatible,verifyInstalled,adoptHost,standard=null}=opts;
  let {profile,install,candidate,backup,journalRoot,artifact}=opts;
  const blocked=reason=>({status:'BLOCKED',reason,canInstall:false});
+ let retainedProfile=false;
  let fence,journal,reserved=false,externalIntent=false,phase='PREFLIGHT',initialHost,adoptAttempted=false,adopted=false,held,profileBefore,installerAttempted=false;
  const record=(status,reason)=>{
   const result={version:1,requestId,status,reason,phase,canInstall:false,time:new Date().toISOString()};
@@ -67,7 +80,9 @@ async function runHandoffUpgrade(opts={}){
  };
  const drained=()=>{fence.assertOwned();return gate.drainedFor(requestId)&&fence.drained()};
  const offline=async()=>drained()&&await proveOffline()===true&&drained();
- const stable=async min=>sameHost(initialHost,await inspectHost(),min);
+ const hostLeaseMatches=p=>!retainedProfile||profileLeaseMatches(profile,p);
+ const stable=async min=>{const p=await inspectHost();return sameHost(initialHost,p,min)&&hostLeaseMatches(p)};
+ const durableManifest=()=>treeManifest(profile,{omitBrowserLease:retainedProfile});
  const adopt=async()=>{
   if(adoptAttempted)return false;
   adoptAttempted=true;
@@ -83,7 +98,10 @@ async function runHandoffUpgrade(opts={}){
   if(standard){
    if(!HEX.test(standard.rollbackSha||'')||[standard.scope,standard.execute,standard.proveStopped,standard.verifyRegistration].some(x=>typeof x!=='function'))return blocked('STANDARD_ADAPTER_INVALID');
    const oldArtifact=exactPath(standard.rollbackArtifact,'file'),hostRuntime=exactPath(standard.hostRuntime,'directory');
-   disjoint([profile,install,candidate,backup,journalRoot,artifact,exactPath(gate.root,'directory'),oldArtifact,hostRuntime]);
+   retainedProfile=standard.profileMode==='retained-browser-lease-v1';
+   if(standard.profileMode!==undefined&&!retainedProfile)return blocked('STANDARD_PROFILE_MODE_INVALID');
+   if(retainedProfile&&hostRuntime!==profile)return blocked('STANDARD_PROFILE_MODE_INVALID');
+   disjoint([profile,install,candidate,backup,journalRoot,artifact,exactPath(gate.root,'directory'),oldArtifact,...(retainedProfile?[]:[hostRuntime])]);
    if(fileDigest(oldArtifact)!==standard.rollbackSha||await standard.scope()!==true||await compatible(install,candidate)!==true||await standard.verifyRegistration('old')!==true)return blocked('STANDARD_PREFLIGHT_FAILED');
   }
   disjoint([profile,install,candidate,backup,journalRoot,artifact,exactPath(gate.root,'directory')]);
@@ -92,25 +110,25 @@ async function runHandoffUpgrade(opts={}){
   if(fileDigest(artifact)!==artifactSha||treeManifest(install).digest!==expectedInstalled)return blocked('ARTIFACT_INTEGRITY');
   try{fence=gate.acquire(requestId)}catch{return blocked('MAINTENANCE_UNAVAILABLE')}
   if(!drained()||await preflight(requestId)!==true||!drained()){fence.release();return blocked('OPERATIONS_NOT_QUIESCENT')}
-  initialHost=await inspectHost();if(!proof(initialHost)){fence.release();return blocked('HOST_NOT_READY')}
+  initialHost=await inspectHost();if(!proof(initialHost)||!hostLeaseMatches(initialHost)){fence.release();return blocked('HOST_NOT_READY')}
   write(journal,{version:1,requestId,status:'RESERVED',phase,canInstall:false,time:new Date().toISOString()},true);reserved=true;
   if(!drained()||fileDigest(artifact)!==artifactSha)throw Error('PREFLIGHT_CHANGED');
   phase='HOLD';record('IN_PROGRESS','PREPARE_RESERVED');externalIntent=true;
   held=await prepare(requestId);
   if(!receipt(held,requestId,'HELD'))throw Error('HOLD_UNCONFIRMED');
   const hp=await inspectHost();
-  if(!sameHost(initialHost,hp,60000)||hp.leaseUntil!==held.leaseUntil||!drained()||await preflight(requestId)!==true||!drained())throw Error('HOLD_UNCONFIRMED');
+  if(!sameHost(initialHost,hp,60000)||!hostLeaseMatches(hp)||hp.leaseUntil!==held.leaseUntil||!drained()||await preflight(requestId)!==true||!drained())throw Error('HOLD_UNCONFIRMED');
   phase='EXIT';record('IN_PROGRESS','EXIT_RESERVED');
   const quit=await exit(requestId);
   if(!receipt(quit,requestId,'EXIT_REQUESTED')||quit.controller!==held.controller||quit.leaseUntil!==held.leaseUntil||!await offline()||!await stable(60000))throw Error('EXIT_UNCONFIRMED');
-  profileBefore=treeManifest(profile).digest;
+  profileBefore=durableManifest().digest;
   phase='BACKUP';record('IN_PROGRESS','BACKUP_RESERVED');
   if(standard){
-   const original=treeManifest(install),durable=treeManifest(profile);
+   const original=treeManifest(install),durable=durableManifest();
    if(original.digest!==expectedInstalled||durable.digest!==profileBefore||!await offline()||await standard.scope()!==true||await standard.verifyRegistration('old')!==true)throw Error('STANDARD_PREBACKUP_CHANGED');
-   fs.mkdirSync(backup,{mode:0o700});verifiedCopy(install,path.join(backup,'installed'),original);verifiedCopy(profile,path.join(backup,'profile'),durable);
-   write(path.join(backup,'manifest.json'),{version:1,requestId,installed:original,profile:durable,artifactSha,rollbackSha:standard.rollbackSha,expectedCandidate},true);
-   const protectedState=()=>treeManifest(profile).digest===profileBefore&&treeManifest(path.join(backup,'profile')).digest===profileBefore&&treeManifest(path.join(backup,'installed')).digest===expectedInstalled;
+   fs.mkdirSync(backup,{mode:0o700});verifiedCopy(install,path.join(backup,'installed'),original);verifiedCopy(profile,path.join(backup,'profile'),durable,{omitBrowserLease:retainedProfile});
+   write(path.join(backup,'manifest.json'),{version:1,requestId,installed:original,profile:durable,profileMode:retainedProfile?'retained-browser-lease-v1':'disjoint',artifactSha,rollbackSha:standard.rollbackSha,expectedCandidate},true);
+   const protectedState=()=>durableManifest().digest===profileBefore&&treeManifest(path.join(backup,'profile')).digest===profileBefore&&treeManifest(path.join(backup,'installed')).digest===expectedInstalled;
    const safe=async(min,stage)=>{
      // Expensive scope/tree checks must not leave the final host proof stale.
      const check=async(kind,fn)=>{let ok;try{ok=await fn()}catch{}if(ok!==true)throw Error('STANDARD_'+stage+'_'+kind+'_UNKNOWN')};
@@ -154,6 +172,7 @@ async function runHandoffUpgrade(opts={}){
    if(!await safe(10000,'PRE_ADOPTION'))throw Error('STANDARD_PRE_ADOPTION_UNKNOWN');
    if(!await adopt())throw Error('STANDARD_ADOPTION_UNKNOWN');
    if(!await safe(10000,'FINAL')||await standard.proveStopped()!==true||treeManifest(install).digest!==(status==='VERIFIED'?expectedCandidate:expectedInstalled)||await standard.verifyRegistration(status==='VERIFIED'?'new':'old')!==true)throw Error('STANDARD_FINAL_UNCONFIRMED');
+   if(!await offline()||!await stable(10000))throw Error('STANDARD_FINAL_HOST_UNKNOWN');
    phase='COMPLETE';const done=record(status,'REGISTERED_INSTALL_AND_HOST_VERIFIED');fence.release();return done;
   }
   const result=await runDirectoryUpgrade({gate,heldFence:fence,profile,install,candidate,backup,requestId,expectedInstalled,expectedCandidate,expectedProfile:profileBefore,
@@ -190,4 +209,27 @@ async function runHandoffUpgrade(opts={}){
   catch{return {status:'RECOVERY_REQUIRED',reason:'JOURNAL_UNAVAILABLE',canInstall:false}}
  }
 }
-module.exports={runHandoffUpgrade,fileDigest};
+// Native Windows bridge: reuse the existing application mailbox and the
+// authenticated BrowserService client. The trusted external runner supplies
+// separately scoped installer and independent controller/service-exit proofs.
+// This is not a remotely callable installer endpoint or an auto-launch path.
+async function runNativeRegisteredUpgrade(opts={}){
+ const blocked=()=>({status:'BLOCKED',reason:'NATIVE_ADAPTER_INVALID',canInstall:false});
+ const {BrowserServiceClient}=require('./browser-service.cjs');
+ const {createUpdateMailboxClient}=require('./update-mailbox.cjs');
+ const {browserClient,waitForControllerExit,standard,profile,requestId}=opts;
+ let mailbox;
+ try{
+  if(process.platform!=='win32'||!(browserClient instanceof BrowserServiceClient)||typeof waitForControllerExit!=='function'||!standard||typeof opts.proveOffline!=='function')return blocked();
+  const root=exactPath(profile,'directory');
+  if(norm(exactPath(browserClient.config.userData,'directory'))!==norm(root))return blocked();
+  if(standard.hostRuntime!==undefined&&norm(exactPath(standard.hostRuntime,'directory'))!==norm(root))return blocked();
+  if(standard.profileMode!==undefined&&standard.profileMode!=='retained-browser-lease-v1')return blocked();
+  mailbox=createUpdateMailboxClient(root,requestId);
+ }catch{return blocked()}
+ return runHandoffUpgrade({...opts,standard:{...standard,hostRuntime:profile,profileMode:'retained-browser-lease-v1'},
+  inspectHost:()=>browserClient.inspect(),prepare:()=>mailbox.prepare(),
+  exit:async()=>{const receipt=await mailbox.exit();if(receipt.status==='EXIT_REQUESTED'&&await waitForControllerExit()!==true)throw Error('CONTROLLER_EXIT_UNKNOWN');return receipt},
+  adoptHost:generation=>browserClient.attach(generation)});
+}
+module.exports={runHandoffUpgrade,runNativeRegisteredUpgrade,fileDigest};

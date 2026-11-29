@@ -263,16 +263,16 @@
 | `windows/app/skills.cjs` | 21 | `92cadd2cdc79f687` |
 | `windows/app/style.css` | 205 | `910cb9973fc6d627` |
 | `windows/app/update-handoff.cjs` | 128 | `813d3dd5af733020` |
-| `windows/app/update-mailbox.cjs` | 98 | `226cc44e268556a6` |
+| `windows/app/update-mailbox.cjs` | 139 | `3f70c0942e5179f5` |
 | `windows/app/updates.cjs` | 87 | `2f002f3e87959bb7` |
-| `windows/app/upgrade-orchestrator.cjs` | 193 | `5114b24b8d0258b4` |
-| `windows/app/upgrade-runner.cjs` | 150 | `b7de22e0936cc44c` |
+| `windows/app/upgrade-orchestrator.cjs` | 235 | `a8f7a8a3836c769b` |
+| `windows/app/upgrade-runner.cjs` | 157 | `c4d4d8c84b2f21e8` |
 | `windows/app/upgrade-safety.cjs` | 128 | `5679b015a83776f7` |
 | `windows/app/upgrade-transaction.cjs` | 138 | `ed6c5fa5ae71784b` |
 | `windows/app/wizard-doctor.cjs` | 15 | `614b75f2736e97d0` |
 | `windows/onboarding_cli.py` | 141 | `3e79b6fab9296723` |
-| `windows/package-lock.json` | 3682 | `244a0fa4d191f7fd` |
-| `windows/package.json` | 187 | `fe06680661c4b64c` |
+| `windows/package-lock.json` | 3682 | `619d20fd1ec25032` |
+| `windows/package.json` | 187 | `52240506b6847ecd` |
 | `windows/prepare-runtime.py` | 106 | `2a4f75319f0ddac8` |
 | `windows/tests/autosend-browser-tristate.test.cjs` | 104 | `cc97fa368db01d16` |
 | `windows/tests/autosend-hotfix-regression.test.cjs` | 75 | `e88b019755fa8d78` |
@@ -291,11 +291,11 @@
 | `windows/tests/mcp06-persistent-restart-budget.test.cjs` | 105 | `42dc9877c40d4b46` |
 | `windows/tests/mcp07-maintenance-services.test.cjs` | 82 | `0eace3c7eab4f5fd` |
 | `windows/tests/mcp07-maintenance-transaction.test.cjs` | 93 | `7bcfba6ff2ae3b0f` |
-| `windows/tests/mcp07-native-handoff.test.cjs` | 135 | `0fd8826ab2b7a014` |
+| `windows/tests/mcp07-native-handoff.test.cjs` | 159 | `8ec678fdabea7c75` |
 | `windows/tests/mcp07-nsis-fixture-config.test.cjs` | 32 | `b51b094cfa3d51f5` |
 | `windows/tests/mcp07-nsis-handoff-integration.test.cjs` | 138 | `938d591b26c63ddb` |
 | `windows/tests/mcp07-transaction.test.cjs` | 102 | `60b6020a062e2898` |
-| `windows/tests/mcp07-upgrade-orchestrator.test.cjs` | 138 | `bebc4ed56ff37208` |
+| `windows/tests/mcp07-upgrade-orchestrator.test.cjs` | 174 | `e77fa4abe3233994` |
 | `windows/tests/mcp07-upgrade-preflight.test.cjs` | 132 | `8a2ac4738ca3b72c` |
 | `windows/tests/mcp07-upgrade-ui.test.cjs` | 63 | `2467c641456f5997` |
 | `windows/tests/mcp08-09-runtime-packaging.test.cjs` | 15 | `19d590f3dce8c2e3` |
@@ -321,7 +321,7 @@
 | `windows/tests/updates.test.cjs` | 73 | `5944c567cb741ed7` |
 | `windows/tools/nsis-fixture-config.cjs` | 42 | `fc143132d667de7d` |
 | `windows/tools/nsis-fixture-entry.cjs` | 6 | `191dd9f10ffbbfb4` |
-| `windows/tools/test-registered-nsis-handoff.cjs` | 196 | `f1a33ce274cee60c` |
+| `windows/tools/test-registered-nsis-handoff.cjs` | 231 | `ab7737e03786a84c` |
 | `windows/verify-build.py` | 121 | `3e5738edcfd068dc` |
 
 Всего файлов в выбранном source-only срезе: **317**.
