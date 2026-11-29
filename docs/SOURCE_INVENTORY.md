@@ -292,6 +292,7 @@
 | `windows/tests/mcp07-maintenance-services.test.cjs` | 82 | `0eace3c7eab4f5fd` |
 | `windows/tests/mcp07-maintenance-transaction.test.cjs` | 93 | `7bcfba6ff2ae3b0f` |
 | `windows/tests/mcp07-native-handoff.test.cjs` | 135 | `0fd8826ab2b7a014` |
+| `windows/tests/mcp07-nsis-fixture-config.test.cjs` | 32 | `b51b094cfa3d51f5` |
 | `windows/tests/mcp07-nsis-handoff-integration.test.cjs` | 138 | `938d591b26c63ddb` |
 | `windows/tests/mcp07-transaction.test.cjs` | 102 | `60b6020a062e2898` |
 | `windows/tests/mcp07-upgrade-orchestrator.test.cjs` | 92 | `6633edc9817b37ca` |
@@ -318,8 +319,10 @@
 | `windows/tests/supervisor.test.cjs` | 91 | `23b086a9d6ad48c2` |
 | `windows/tests/ui-parity.test.cjs` | 156 | `8a6bd601e1b31940` |
 | `windows/tests/updates.test.cjs` | 73 | `5944c567cb741ed7` |
+| `windows/tools/nsis-fixture-config.cjs` | 42 | `fc143132d667de7d` |
+| `windows/tools/nsis-fixture-entry.cjs` | 6 | `191dd9f10ffbbfb4` |
 | `windows/verify-build.py` | 121 | `3e5738edcfd068dc` |
 
-Всего файлов в выбранном source-only срезе: **313**.
+Всего файлов в выбранном source-only срезе: **316**.
 
 Важно: отсутствие файла в этом инвентаре не доказывает отсутствие выполняемого кода где-либо на диске. Исторические или генерируемые компоненты намеренно исключены; для публичного исходного архива требуется отдельный полный аудит tree.
