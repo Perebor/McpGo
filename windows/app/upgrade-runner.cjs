@@ -147,4 +147,4 @@ async function runDirectoryUpgrade({gate,profile,install,candidate,backup,reques
   }
  }
 }
-module.exports={treeManifest,runDirectoryUpgrade};
+module.exports={treeManifest,runDirectoryUpgrade,verifiedCopy};

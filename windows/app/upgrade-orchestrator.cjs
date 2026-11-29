@@ -3,7 +3,7 @@
 // write only a fresh staged payload and independently prove process termination.
 // This module is not a CLI, renderer route, or permission to launch production NSIS.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const {treeManifest,runDirectoryUpgrade}=require('./upgrade-runner.cjs');
+const {treeManifest,runDirectoryUpgrade,verifiedCopy}=require('./upgrade-runner.cjs');
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const HEX=/^[a-f0-9]{64}$/;
 const norm=p=>process.platform==='win32'?p.toLowerCase():p;
@@ -56,7 +56,7 @@ function write(file,value,initial=false){
  if(!initial)fs.renameSync(dest,file);
 }
 async function runHandoffUpgrade(opts={}){
- const {gate,requestId,artifactSha,expectedInstalled,expectedCandidate,preflight,inspectHost,prepare,exit,proveOffline,stage,proveInstallerStopped,compatible,verifyInstalled,adoptHost}=opts;
+ const {gate,requestId,artifactSha,expectedInstalled,expectedCandidate,preflight,inspectHost,prepare,exit,proveOffline,stage,proveInstallerStopped,compatible,verifyInstalled,adoptHost,standard=null}=opts;
  let {profile,install,candidate,backup,journalRoot,artifact}=opts;
  const blocked=reason=>({status:'BLOCKED',reason,canInstall:false});
  let fence,journal,reserved=false,externalIntent=false,phase='PREFLIGHT',initialHost,adoptAttempted=false,adopted=false,held,profileBefore,installerAttempted=false;
@@ -77,9 +77,15 @@ async function runHandoffUpgrade(opts={}){
  };
  try{
   if(!UUID.test(requestId||'')||![artifactSha,expectedInstalled,expectedCandidate].every(x=>HEX.test(x||''))||
-   [preflight,inspectHost,prepare,exit,proveOffline,stage,proveInstallerStopped,compatible,verifyInstalled,adoptHost].some(x=>typeof x!=='function'))return blocked('INVALID_REQUEST');
+   [preflight,inspectHost,prepare,exit,proveOffline,compatible,verifyInstalled,adoptHost,...(standard?[]:[stage,proveInstallerStopped])].some(x=>typeof x!=='function'))return blocked('INVALID_REQUEST');
   profile=exactPath(profile,'directory');install=exactPath(install,'directory');journalRoot=exactPath(journalRoot,'directory');artifact=exactPath(artifact,'file');
-  candidate=freshPath(candidate);backup=freshPath(backup);
+  candidate=standard?exactPath(candidate,'directory'):freshPath(candidate);backup=freshPath(backup);
+  if(standard){
+   if(!HEX.test(standard.rollbackSha||'')||[standard.scope,standard.execute,standard.proveStopped,standard.verifyRegistration].some(x=>typeof x!=='function'))return blocked('STANDARD_ADAPTER_INVALID');
+   const oldArtifact=exactPath(standard.rollbackArtifact,'file'),hostRuntime=exactPath(standard.hostRuntime,'directory');
+   disjoint([profile,install,candidate,backup,journalRoot,artifact,exactPath(gate.root,'directory'),oldArtifact,hostRuntime]);
+   if(fileDigest(oldArtifact)!==standard.rollbackSha||await standard.scope()!==true||await compatible(install,candidate)!==true||await standard.verifyRegistration('old')!==true)return blocked('STANDARD_PREFLIGHT_FAILED');
+  }
   disjoint([profile,install,candidate,backup,journalRoot,artifact,exactPath(gate.root,'directory')]);
   journal=path.join(journalRoot,requestId+'.json');
   if(exists(journal))return blocked('ALREADY_RESERVED');
@@ -99,6 +105,47 @@ async function runHandoffUpgrade(opts={}){
   if(!receipt(quit,requestId,'EXIT_REQUESTED')||quit.controller!==held.controller||quit.leaseUntil!==held.leaseUntil||!await offline()||!await stable(60000))throw Error('EXIT_UNCONFIRMED');
   profileBefore=treeManifest(profile).digest;
   phase='BACKUP';record('IN_PROGRESS','BACKUP_RESERVED');
+  if(standard){
+   const original=treeManifest(install),durable=treeManifest(profile);
+   if(original.digest!==expectedInstalled||durable.digest!==profileBefore||!await offline()||await standard.scope()!==true||await standard.verifyRegistration('old')!==true)throw Error('STANDARD_PREBACKUP_CHANGED');
+   fs.mkdirSync(backup,{mode:0o700});verifiedCopy(install,path.join(backup,'installed'),original);verifiedCopy(profile,path.join(backup,'profile'),durable);
+   write(path.join(backup,'manifest.json'),{version:1,requestId,installed:original,profile:durable,artifactSha,rollbackSha:standard.rollbackSha,expectedCandidate},true);
+   const protectedState=()=>treeManifest(profile).digest===profileBefore&&treeManifest(path.join(backup,'profile')).digest===profileBefore&&treeManifest(path.join(backup,'installed')).digest===expectedInstalled;
+   const safe=async min=>await offline()&&await stable(min)&&await standard.scope()===true&&protectedState();
+   const run=async(phaseName,exe,sha)=>{
+    if(!await safe(60000)||fileDigest(exe)!==sha)throw Error('STANDARD_PREINSTALL_CHANGED');
+    phase=phaseName==='install'?'INSTALL':'ROLLBACK';record('IN_PROGRESS',phase+'_RESERVED');
+    const result=await standard.execute({artifact:exe,artifactSha:sha,phase:phaseName});
+    if(result?.status!=='EXITED'||!Number.isInteger(result.exitCode))throw Error('STANDARD_EFFECT_UNKNOWN');
+    if(await standard.proveStopped()!==true)throw Error('STANDARD_PROCESS_UNKNOWN');
+    if(!await safe(30000))throw Error('STANDARD_POSTINSTALL_STATE_UNKNOWN');
+    return result.exitCode;
+   };
+   if(treeManifest(install).digest!==expectedInstalled||await standard.verifyRegistration('old')!==true)throw Error('STANDARD_OLD_CHANGED');
+   const code=await run('install',artifact,artifactSha);
+   // Only a positively identified complete new installation permits the old
+   // installer to run automatically. Partial/unknown changes need recovery.
+   if(treeManifest(install).digest!==expectedCandidate||await standard.verifyRegistration('new')!==true)throw Error('STANDARD_INSTALL_UNCONFIRMED');
+   phase='VERIFY';record('IN_PROGRESS','REGISTERED_INSTALL_VERIFIED');
+   let validation=false;
+   if(code===0){
+    try{validation=await verifyInstalled(install)}catch{throw Error('STANDARD_VALIDATION_UNKNOWN')}
+    if(typeof validation!=='boolean')throw Error('STANDARD_VALIDATION_UNKNOWN');
+   }
+   const verified=code===0&&validation===true;
+   let status='VERIFIED';
+   if(!verified){
+    if(!await safe(60000)||treeManifest(install).digest!==expectedCandidate||await standard.verifyRegistration('new')!==true)throw Error('STANDARD_ROLLBACK_UNSAFE');
+    const rc=await run('rollback',standard.rollbackArtifact,standard.rollbackSha);
+    if(rc!==0||treeManifest(install).digest!==expectedInstalled||await standard.verifyRegistration('old')!==true)throw Error('STANDARD_ROLLBACK_UNCONFIRMED');
+    status='ROLLED_BACK';
+   }
+   phase='ADOPT';record('IN_PROGRESS','ADOPTION_RESERVED');
+   if(!await safe(10000))throw Error('STANDARD_PRE_ADOPTION_UNKNOWN');
+   if(!await adopt())throw Error('STANDARD_ADOPTION_UNKNOWN');
+   if(!await safe(10000)||await standard.proveStopped()!==true||treeManifest(install).digest!==(status==='VERIFIED'?expectedCandidate:expectedInstalled)||await standard.verifyRegistration(status==='VERIFIED'?'new':'old')!==true)throw Error('STANDARD_FINAL_UNCONFIRMED');
+   phase='COMPLETE';const done=record(status,'REGISTERED_INSTALL_AND_HOST_VERIFIED');fence.release();return done;
+  }
   const result=await runDirectoryUpgrade({gate,heldFence:fence,profile,install,candidate,backup,requestId,expectedInstalled,expectedCandidate,expectedProfile:profileBefore,
    proveOffline:async()=>await proveOffline()===true&&(!installerAttempted||await proveInstallerStopped()===true),
    materializeCandidate:async()=>{
@@ -122,13 +169,14 @@ async function runHandoffUpgrade(opts={}){
      treeManifest(install).digest!==(result.status==='VERIFIED'?expectedCandidate:expectedInstalled))throw Error('FINAL_HOST_OR_INSTALL_UNCONFIRMED');
   phase='COMPLETE';const done=record(result.status,'DIRECTORY_AND_HOST_VERIFIED');
   fence.release();return done;
- }catch{
+ }catch(error){
   if(!fence)return blocked('PREFLIGHT_FAILED');
   if(!externalIntent){
    try{const result=record('BLOCKED','PREFLIGHT_FAILED');fence.release();return result}catch{}
   }
   // An external effect may have happened. Never resubmit or reopen admission.
-  try{return record('RECOVERY_REQUIRED','EXTERNAL_STATE_UNCONFIRMED')}
+  const known=new Set(['STANDARD_PREBACKUP_CHANGED','STANDARD_PREINSTALL_CHANGED','STANDARD_EFFECT_UNKNOWN','STANDARD_PROCESS_UNKNOWN','STANDARD_POSTINSTALL_STATE_UNKNOWN','STANDARD_OLD_CHANGED','STANDARD_INSTALL_UNCONFIRMED','STANDARD_VALIDATION_UNKNOWN','STANDARD_ROLLBACK_UNSAFE','STANDARD_ROLLBACK_UNCONFIRMED','STANDARD_PRE_ADOPTION_UNKNOWN','STANDARD_ADOPTION_UNKNOWN','STANDARD_FINAL_UNCONFIRMED']);
+  try{return record('RECOVERY_REQUIRED',known.has(error?.message)?error.message:'EXTERNAL_STATE_UNCONFIRMED')}
   catch{return {status:'RECOVERY_REQUIRED',reason:'JOURNAL_UNAVAILABLE',canInstall:false}}
  }
 }

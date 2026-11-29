@@ -265,8 +265,8 @@
 | `windows/app/update-handoff.cjs` | 128 | `813d3dd5af733020` |
 | `windows/app/update-mailbox.cjs` | 98 | `226cc44e268556a6` |
 | `windows/app/updates.cjs` | 87 | `2f002f3e87959bb7` |
-| `windows/app/upgrade-orchestrator.cjs` | 135 | `032f8f07f4885318` |
-| `windows/app/upgrade-runner.cjs` | 150 | `97b2ac5f2e4a7887` |
+| `windows/app/upgrade-orchestrator.cjs` | 183 | `374d2c0cb851b365` |
+| `windows/app/upgrade-runner.cjs` | 150 | `b7de22e0936cc44c` |
 | `windows/app/upgrade-safety.cjs` | 128 | `5679b015a83776f7` |
 | `windows/app/upgrade-transaction.cjs` | 138 | `ed6c5fa5ae71784b` |
 | `windows/app/wizard-doctor.cjs` | 15 | `614b75f2736e97d0` |
@@ -295,7 +295,7 @@
 | `windows/tests/mcp07-nsis-fixture-config.test.cjs` | 32 | `b51b094cfa3d51f5` |
 | `windows/tests/mcp07-nsis-handoff-integration.test.cjs` | 138 | `938d591b26c63ddb` |
 | `windows/tests/mcp07-transaction.test.cjs` | 102 | `60b6020a062e2898` |
-| `windows/tests/mcp07-upgrade-orchestrator.test.cjs` | 92 | `6633edc9817b37ca` |
+| `windows/tests/mcp07-upgrade-orchestrator.test.cjs` | 129 | `ec718842317f3030` |
 | `windows/tests/mcp07-upgrade-preflight.test.cjs` | 132 | `8a2ac4738ca3b72c` |
 | `windows/tests/mcp07-upgrade-ui.test.cjs` | 63 | `2467c641456f5997` |
 | `windows/tests/mcp08-09-runtime-packaging.test.cjs` | 15 | `19d590f3dce8c2e3` |
@@ -321,8 +321,9 @@
 | `windows/tests/updates.test.cjs` | 73 | `5944c567cb741ed7` |
 | `windows/tools/nsis-fixture-config.cjs` | 42 | `fc143132d667de7d` |
 | `windows/tools/nsis-fixture-entry.cjs` | 6 | `191dd9f10ffbbfb4` |
+| `windows/tools/test-registered-nsis-handoff.cjs` | 172 | `1112576e8b19b7df` |
 | `windows/verify-build.py` | 121 | `3e5738edcfd068dc` |
 
-Всего файлов в выбранном source-only срезе: **316**.
+Всего файлов в выбранном source-only срезе: **317**.
 
 Важно: отсутствие файла в этом инвентаре не доказывает отсутствие выполняемого кода где-либо на диске. Исторические или генерируемые компоненты намеренно исключены; для публичного исходного архива требуется отдельный полный аудит tree.

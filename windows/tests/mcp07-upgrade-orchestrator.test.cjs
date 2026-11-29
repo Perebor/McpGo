@@ -90,3 +90,40 @@ test('profile drift during rollback adoption cannot reopen admission',async t=>{
  assert.equal((await runHandoffUpgrade(f.opts)).status,'RECOVERY_REQUIRED');
  assert.equal(f.gate.blocked(),true);assert.equal(treeManifest(f.install).digest,f.expectedInstalled);
 });
+function registered(t){
+ const f=fixture(t),rollbackArtifact=path.join(f.root,'rollback.exe'),hostRuntime=path.join(f.root,'live-host');
+ fs.mkdirSync(hostRuntime);fs.writeFileSync(rollbackArtifact,'old installer');
+ const calls=[];let version='old';
+ const standard={rollbackArtifact,rollbackSha:crypto.createHash('sha256').update(fs.readFileSync(rollbackArtifact)).digest('hex'),hostRuntime,
+  verifyRegistration:async tag=>version===tag,scope:async()=>true,
+  execute:async({artifact,phase})=>{assert.equal(f.gate.blocked(),true);assert.equal(treeManifest(path.join(f.backup,'installed')).digest,f.expectedInstalled);calls.push(phase);version=phase==='install'?'new':'old';fs.writeFileSync(path.join(f.install,'version.txt'),version);return {status:'EXITED',exitCode:0}},
+  proveStopped:async()=>true};
+ Object.assign(f.opts,{standard,candidate:f.payload});return {...f,standard,calls};
+}
+test('registered installer runs inside one fence and verifies registration before adoption',async t=>{
+ const f=registered(t);assert.equal((await runHandoffUpgrade(f.opts)).status,'VERIFIED');assert.deepEqual(f.calls,['install']);assert.equal(treeManifest(f.install).digest,f.expectedCandidate);assert.equal(f.gate.blocked(),false);
+});
+test('registered installer known verification failure restores via pinned old installer once',async t=>{
+ const f=registered(t);f.opts.verifyInstalled=async()=>false;
+ assert.equal((await runHandoffUpgrade(f.opts)).status,'ROLLED_BACK');assert.deepEqual(f.calls,['install','rollback']);assert.equal(treeManifest(f.install).digest,f.expectedInstalled);assert.equal(f.gate.blocked(),false);assert.equal(f.state.adopt,1);
+});
+test('registered installer unknown process status never starts rollback or releases fence',async t=>{
+ const f=registered(t);f.standard.execute=async()=>{f.calls.push('install');return {status:'UNKNOWN'}};
+ assert.equal((await runHandoffUpgrade(f.opts)).status,'RECOVERY_REQUIRED');assert.deepEqual(f.calls,['install']);assert.equal(f.gate.blocked(),true);
+});
+test('registered installer refuses live host nested in durable backup scope and wrong rollback hash before hold',async t=>{
+ const f=registered(t);f.standard.hostRuntime=f.profile;assert.equal((await runHandoffUpgrade(f.opts)).status,'BLOCKED');assert.equal(f.state.prepare,0);
+ f.standard.hostRuntime=path.join(f.root,'live-host');f.standard.rollbackSha='0'.repeat(64);assert.equal((await runHandoffUpgrade(f.opts)).status,'BLOCKED');assert.equal(f.state.prepare,0);
+});
+test('registered installer profile drift stops even a known failed installation without rollback',async t=>{
+ const f=registered(t),execute=f.standard.execute;f.standard.execute=async args=>{const r=await execute(args);fs.appendFileSync(path.join(f.profile,'tasks.json'),'drift');return r};f.opts.verifyInstalled=async()=>false;
+ assert.equal((await runHandoffUpgrade(f.opts)).status,'RECOVERY_REQUIRED');assert.deepEqual(f.calls,['install']);assert.equal(f.gate.blocked(),true);
+});
+test('registered installer distinguishes unknown validation callback from confirmed negative validation',async t=>{
+ const f=registered(t);f.opts.verifyInstalled=async()=>{throw Error('fixture validation unavailable')};
+ const r=await runHandoffUpgrade(f.opts);assert.equal(r.status,'RECOVERY_REQUIRED');assert.equal(r.reason,'STANDARD_VALIDATION_UNKNOWN');assert.deepEqual(f.calls,['install']);assert.equal(f.gate.blocked(),true);
+});
+test('registered installer rejects non-boolean validation instead of treating it as known failure',async t=>{
+ const f=registered(t);f.opts.verifyInstalled=async()=>undefined;
+ const r=await runHandoffUpgrade(f.opts);assert.equal(r.status,'RECOVERY_REQUIRED');assert.equal(r.reason,'STANDARD_VALIDATION_UNKNOWN');assert.deepEqual(f.calls,['install']);assert.equal(f.gate.blocked(),true);
+});
