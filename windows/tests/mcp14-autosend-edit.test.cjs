@@ -129,3 +129,19 @@ test('save retains the preview only for the unchanged confirmed target',async()=
   assert.match(feedback.textContent,urlChanged?/проверьте вкладку/:/Подтверждение вкладки сохранено/);
  }
 });
+
+test('periodic refresh cannot replace an open task editor draft',()=>{
+ const line=source.split(/\r?\n/).find(s=>s.includes('setInterval(')&&s.includes('void refreshTasks()')&&s.includes('void refreshAgents()'));
+ assert.ok(line,'periodic task refresh must be present');
+ let tick,taskRefreshes=0,agentRefreshes=0;
+ const context={editingTaskId:'edit-fixture',
+  document:{hidden:false,activeElement:{closest:()=>null}},
+  setInterval:cb=>{tick=cb},refreshTasks:()=>{taskRefreshes++},refreshAgents:()=>{agentRefreshes++}};
+ vm.runInNewContext(line,context);
+ tick();
+ assert.equal(taskRefreshes,0,'open editor must not be rerendered, including after focus leaves it');
+ assert.equal(agentRefreshes,1);
+ context.editingTaskId=null;
+ tick();
+ assert.equal(taskRefreshes,1,'ordinary task refresh resumes after closing the editor');
+});

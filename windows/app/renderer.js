@@ -859,7 +859,7 @@ $('agent-create').onsubmit=async event=>{
  }catch(e){message(e.message,true)}finally{btn.disabled=false}
 };
 void refreshTasks();void refreshAgents();
-setInterval(()=>{if(!document.hidden){if(!document.activeElement?.closest('[data-offset-editor],.project-diagnostics'))void refreshTasks();void refreshAgents()}},15000);
+setInterval(()=>{if(!document.hidden){if(!editingTaskId&&!document.activeElement?.closest('[data-offset-editor],.project-diagnostics'))void refreshTasks();void refreshAgents()}},15000);
 
 
 async function refreshHistory(){
