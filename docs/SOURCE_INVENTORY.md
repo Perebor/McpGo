@@ -273,8 +273,8 @@
 | `windows/app/upgrade-transaction.cjs` | 138 | `ed6c5fa5ae71784b` |
 | `windows/app/wizard-doctor.cjs` | 15 | `614b75f2736e97d0` |
 | `windows/onboarding_cli.py` | 141 | `3e79b6fab9296723` |
-| `windows/package-lock.json` | 3682 | `56ef627cc82c5c02` |
-| `windows/package.json` | 187 | `b3ed6c4d1797c238` |
+| `windows/package-lock.json` | 3682 | `ff8e463b7f0316a5` |
+| `windows/package.json` | 187 | `a16017d460aef0af` |
 | `windows/prepare-runtime.py` | 106 | `2a4f75319f0ddac8` |
 | `windows/tests/autosend-browser-tristate.test.cjs` | 104 | `cc97fa368db01d16` |
 | `windows/tests/autosend-hotfix-regression.test.cjs` | 75 | `e88b019755fa8d78` |
