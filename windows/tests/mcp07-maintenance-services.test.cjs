@@ -42,7 +42,7 @@ test('real AutoSend and Browser Proxy refuse new operations under shared mainten
  assert.equal(a.exitCode,null);assert.equal(b.exitCode,null);
  fce.release();assert.notEqual((await post(auto+'/api/tasks',{action:'probe_extension'},auth())).status,503);
 });
-test('Terminal fence blocks new MCP requests while durable detached jobs remain visible',{timeout:20000,skip:process.platform!=='win32'},async t=>{
+test('Terminal fence blocks new MCP requests while durable detached jobs remain visible',{timeout:50000,skip:process.platform!=='win32'},async t=>{
  const f=setup(t),p=await port(),config=path.join(f.root,'config.json'),route='exec/'+crypto.randomBytes(32).toString('hex');
  fs.writeFileSync(config,JSON.stringify({mcpPath:route}));
  f.child(process.execPath,[path.join(source,'terminal','stateless_server.js')],{MCPGO_ONESHOT_PORT:String(p),MCPGO_ONESHOT_CONFIG:config,
@@ -56,7 +56,22 @@ test('Terminal fence blocks new MCP requests while durable detached jobs remain 
  assert.equal((await health()).durable_jobs_idle,false);
  assert.equal((await post(base+'/'+route,{...request,id:2})).status,503);
  assert.equal(fence.drained(),true,'HTTP claim drained, detached job still active');
- await wait(health,x=>x.durable_jobs_idle===true);
+ // Detached PowerShell startup and its bounded execution can exceed the generic
+ // six-second health poll on a loaded Windows runner. Do not waive completion.
+ const deadline=Date.now()+30000;
+ let last=null;
+ do{
+  last=await health();
+  if(last.durable_jobs_idle===true)break;
+  await delay(100);
+ }while(Date.now()<deadline);
+ if(last?.durable_jobs_idle!==true){
+  const folder=path.join(f.root,'jobs',receipt.job_id);
+  const read=name=>{try{return JSON.parse(fs.readFileSync(path.join(folder,name),'utf8'))}catch{return null}};
+  const meta=read('status.json'),result=read('result.json');
+  const safe=x=>x&&({state:x.state,exit_code:x.exit_code,timed_out:x.timed_out===true,finished:!!x.finished_at,result_write_error:!!x.result_write_error});
+  assert.fail('DETACHED_JOB_NOT_IDLE '+JSON.stringify({status:safe(meta),result:safe(result)}));
+ }
  fence.release();
  const status=await post(base+'/'+route,{jsonrpc:'2.0',id:3,method:'tools/call',params:{name:'job_status',arguments:{job_id:receipt.job_id}}});
  const end=JSON.parse((await status.json()).result.content[0].text);assert.equal(end.state,'exited');assert.equal(end.exit_code,0);

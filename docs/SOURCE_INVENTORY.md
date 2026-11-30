@@ -168,7 +168,7 @@
 | `autosend/tests/handoff-real-hub-e2e.test.mjs` | 166 | `6d7bce74c677af42` |
 | `autosend/tests/handoff-unlock.test.mjs` | 64 | `54405e8c4515f962` |
 | `autosend/tests/live-work-evidence.manual.mjs` | 44 | `dccbabae3fa1f897` |
-| `autosend/tests/local-cycle-ledger.test.mjs` | 167 | `c6a9db5c89390f1c` |
+| `autosend/tests/local-cycle-ledger.test.mjs` | 176 | `234515f39bc7d6dc` |
 | `autosend/tests/local-security.test.mjs` | 63 | `fc6ba1f736a713ac` |
 | `autosend/tests/mcp03-browser-generation.test.mjs` | 63 | `d199f7821cfa2dd3` |
 | `autosend/tests/mcp03-generation-race.test.mjs` | 115 | `a880b7a2bab21a65` |
@@ -294,7 +294,7 @@
 | `windows/tests/mcp06-health-ui.test.cjs` | 38 | `333abe27e83df0f5` |
 | `windows/tests/mcp06-persistent-restart-budget.test.cjs` | 105 | `42dc9877c40d4b46` |
 | `windows/tests/mcp07-job-publication.test.cjs` | 36 | `fd4f6e90209d3c6d` |
-| `windows/tests/mcp07-maintenance-services.test.cjs` | 82 | `0eace3c7eab4f5fd` |
+| `windows/tests/mcp07-maintenance-services.test.cjs` | 97 | `968868a143030d97` |
 | `windows/tests/mcp07-maintenance-transaction.test.cjs` | 93 | `7bcfba6ff2ae3b0f` |
 | `windows/tests/mcp07-native-handoff.test.cjs` | 311 | `dd5d24891f3d81ed` |
 | `windows/tests/mcp07-nsis-fixture-config.test.cjs` | 32 | `b51b094cfa3d51f5` |

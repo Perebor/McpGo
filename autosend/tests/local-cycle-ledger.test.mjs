@@ -82,7 +82,7 @@ function autoFixture(t,options={}){
  const policy={version:1,taskId:task.id,url:task.url,repo:f.opts.repo,branch:f.git('symbolic-ref','--short','HEAD')};
  const attempt={id:f.opts.receiptId.slice(9),task_id:task.id,result:'verified',diagnostic:{messageFound:true,urlMatched:true,lastTextMatched:true,clickCommitted:true,verifiedUserIdHash:anchor}};
  const automation=createLocalCycleAutomation({ledger:f.opts.ledger,policy,...options});
- const phase=()=>{const db=new DatabaseSync(f.opts.ledger,{readOnly:true});try{return db.prepare('SELECT phase FROM mcpgo_auto_cycle_jobs WHERE receipt=?').get(f.opts.receiptId)?.phase}finally{db.close()}};
+ const phase=()=>{const db=new DatabaseSync(f.opts.ledger,{readOnly:true});try{db.exec('PRAGMA busy_timeout=1000');return db.prepare('SELECT phase FROM mcpgo_auto_cycle_jobs WHERE receipt=?').get(f.opts.receiptId)?.phase}finally{db.close()}};
  const until=async expected=>{for(let i=0;i<200;i++){if(phase()===expected)return;await new Promise(r=>setTimeout(r,50))}assert.equal(phase(),expected)};
  const prepare=async()=>{
   const slot=crypto.randomBytes(16).toString('hex');assert.equal(await automation.beforeSend(task,slot),true);
@@ -164,4 +164,13 @@ test('pre-Send snapshot survives observer restart, binds only once and permits e
  const db=new DatabaseSync(f.opts.ledger,{readOnly:true});try{assert.equal(db.prepare('SELECT baseline FROM mcpgo_local_cycles WHERE receipt=?').get(f.opts.receiptId).baseline,baseline)}finally{db.close()}
  const other=f.receipt('CHAT_RESPONSE_OBSERVED',new Date().toISOString());assert.equal(recovered.onVerified(f.task,{...f.attempt,id:other.slice(9)}),false);
  assert.equal(readLocalProductivity(f.opts.ledger,f.opts.taskId).checkpointedCycles,1);
+});
+
+test('phase observation waits for an independent SQLite writer to release its lock',async t=>{
+ const f=autoFixture(t);await f.prepare();assert.equal(f.automation.onVerified(f.task,f.attempt),true);await f.until('OPEN');
+ const {Worker}=await import('node:worker_threads');const {once}=await import('node:events');
+ const w=new Worker("const {parentPort,workerData}=require('node:worker_threads');const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(workerData);db.exec('PRAGMA busy_timeout=1000');db.exec('BEGIN EXCLUSIVE');parentPort.postMessage('locked');setTimeout(()=>{db.exec('ROLLBACK');db.close()},350);",{eval:true,workerData:f.opts.ledger});
+ const done=once(w,'exit');try{
+  assert.deepEqual(await once(w,'message'),['locked']);assert.equal(f.phase(),'OPEN');
+ }finally{await done}
 });
