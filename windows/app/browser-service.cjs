@@ -323,7 +323,11 @@ async function runHost(){
  publishGeneration(config,generation,0,0);
  const cli=path.join(__dirname,...CLI.split('/'));
  const env={...baseEnvironment(),...config.environment,PLAYWRIGHT_MCP_EXTENSION_TOKEN:config.token,PLAYWRIGHT_MCP_REJECT_UNSAFE:'1',MCPGO_REQUEST_DISPATCHER_GC:'1'};
- child=spawn(path.join(__dirname,'node',NODE),[cli,...config.args],{cwd:path.dirname(cli),env,windowsHide:true,stdio:'ignore'});
+ // Win32 CreateProcess rejects a long current directory even when Node fs
+ // can access the absolute CLI path. The bundle directory is shorter.
+ const cliDir=path.dirname(cli);
+ const cwd=process.platform==='win32'&&cliDir.length>=260?__dirname:cliDir;
+ child=spawn(path.join(__dirname,'node',NODE),[cli,...config.args],{cwd,env,windowsHide:true,stdio:'ignore'});
  child.once('error',()=>{child=null;shutdown();});child.once('exit',()=>{state='STOPPING';stopping=true;finish();});
  await once(child,'spawn');
  for(let i=0;i<80&&!stopping;i++){

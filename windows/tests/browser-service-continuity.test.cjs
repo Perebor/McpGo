@@ -129,3 +129,20 @@ test('foreign listener on browser port is not adopted or killed',{timeout:30000}
  await assert.rejects(client.ensure(),/HOST_PORT_OCCUPIED/);
  assert.equal(server.listening,true);
 });
+
+
+test('Windows independent backend starts from a bundle whose CLI directory exceeds MAX_PATH',{skip:process.platform!=='win32',timeout:45000},async t=>{
+ const {stageBrowserBundle,BrowserServiceClient}=require(hostModule);
+ const f=fixture(t),p=await port();
+ const target=path.join(f.root,'p'.repeat(Math.max(8,134-f.root.length-1)));
+ fs.renameSync(f.profile,target);f.profile=target;
+ const bundle=stageBrowserBundle({resourceRoot:f.install,userData:f.profile});
+ assert.ok(path.dirname(bundle.cli).length>=260,'exercise Win32 cwd limit');
+ assert.ok(bundle.directory.length<260,'short bundle cwd is available');
+ const client=new BrowserServiceClient({resourceRoot:f.install,userData:f.profile,token:'fixture-long-cwd-not-live-credential',args:['--host','127.0.0.1','--port',String(p),'--extension','--background','--shared-browser-context'],environment:{PLAYWRIGHT_MCP_SESSION_NAME:'MCPGO AutoSend'}});
+ f.cleanup=async()=>{try{const s=await client.inspect();if(s.state==='READY')await client.stopAndWait(s.generation)}catch(e){if(e.message!=='HOST_ABSENT')throw e}};
+ const ready=await client.ensure();
+ assert.equal(ready.state,'READY');
+ assert.equal((await (await fetch('http://127.0.0.1:'+p)).json()).pid,ready.pid);
+ assert.equal(await client.stopAndWait(ready.generation),true);
+});

@@ -250,7 +250,7 @@
 | `tools/sync_readme.py` | 23 | `fa026188f89f64b8` |
 | `windows/HOTFIX_RELEASE_MANIFEST.json` | 31 | `1adb63a379b54aa1` |
 | `windows/README.md` | 201 | `201d803ed0127919` |
-| `windows/app/browser-service.cjs` | 342 | `63646db7c4e697ba` |
+| `windows/app/browser-service.cjs` | 346 | `d8a2317c7e0fd56c` |
 | `windows/app/diagnostics.cjs` | 62 | `ec98a56cb0c099c8` |
 | `windows/app/health-contract.cjs` | 204 | `d0900646ecd47af4` |
 | `windows/app/index.html` | 118 | `b422151d716cf3ff` |
@@ -280,7 +280,7 @@
 | `windows/tests/autosend-hotfix-regression.test.cjs` | 75 | `e88b019755fa8d78` |
 | `windows/tests/browser-agent-parity.test.cjs` | 43 | `70fa9359ce43c8fa` |
 | `windows/tests/browser-compat.test.cjs` | 23 | `1b55c2f4f5cb86b0` |
-| `windows/tests/browser-service-continuity.test.cjs` | 131 | `ebb1c8cc139bad7e` |
+| `windows/tests/browser-service-continuity.test.cjs` | 148 | `4699ad873531874a` |
 | `windows/tests/diagnostics.test.cjs` | 41 | `067b0b874c1ae6cc` |
 | `windows/tests/fixtures/mcp13-mock-preload.js` | 59 | `ce048bba9c92ae0e` |
 | `windows/tests/fixtures/mcp13-ui-server.cjs` | 31 | `39b61ff53f6a056c` |
