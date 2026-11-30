@@ -18,10 +18,40 @@ function paths(profile,create=false){
  const dir=trustedDirectory(path.join(root,'UpgradeHandoff'),create);
  return {dir,marker:path.join(dir,'controller.json'),inbox:trustedDirectory(path.join(dir,'Inbox'),create),claimed:trustedDirectory(path.join(dir,'Claimed'),create)};
 }
-function readJson(file){
- const s=fs.lstatSync(file);
- if(!s.isFile()||s.isSymbolicLink()||s.size>4096)throw Error('UPDATE_FILE_UNTRUSTED');
- return JSON.parse(fs.readFileSync(file,'utf8'));
+// Read-only operations can collide with Windows atomic replacement.
+// Retry only OS-level transient errors, never invalid JSON or a mutation.
+const READ_RETRY_MS=[10,20,40,80];
+function retryRead(fn){
+ for(let attempt=0;;attempt++){
+  try{return fn()}
+  catch(e){
+   if(!['EPERM','EACCES','EBUSY','ENOENT'].includes(e.code)||attempt>=READ_RETRY_MS.length)throw e;
+   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,READ_RETRY_MS[attempt]);
+  }
+ }
+}
+// Separate Windows processes may observe wall-clock ticks out of order.
+// Wait briefly for a small lag to resolve; never accept a future timestamp,
+// extend a command TTL, or use wall time for the wait deadline.
+function observeNotBefore(notBefore,now){
+ const limit=150,deadline=performance.now()+limit;
+ let time=now();
+ if(!Number.isSafeInteger(time)||!Number.isSafeInteger(notBefore)||notBefore-time>limit)return null;
+ while(time<notBefore){
+  const remaining=deadline-performance.now();
+  if(remaining<=0)return null;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,Math.min(notBefore-time,remaining));
+  time=now();
+  if(!Number.isSafeInteger(time)||notBefore-time>limit)return null;
+ }
+ return time;
+}
+function readJson(file,{optional=false,singleLink=false}={}){
+ return retryRead(()=>{
+  let s;try{s=fs.lstatSync(file)}catch(e){if(optional&&e.code==='ENOENT')return undefined;throw e}
+  if(!s.isFile()||s.isSymbolicLink()||s.size>4096||(singleLink&&s.nlink!==1))throw Error('UPDATE_FILE_UNTRUSTED');
+  return JSON.parse(fs.readFileSync(file,'utf8'));
+ });
 }
 function writeNew(file,obj){
  const fd=fs.openSync(file,'wx',0o600);
@@ -44,10 +74,10 @@ function atomicallyPublish(file,obj,replace=false){
 function submitUpdateRequest(profile,input,{now=Date.now,expectedMarker=null}={}){
  const req=validateHandoffRequest(input);if(!req)throw Error('INVALID_UPDATE_HANDOFF_ARGUMENTS');
  let p,m;
- try{p=paths(profile);m=markerRead(p)}catch{throw Error('CONTROLLER_UNAVAILABLE')}
+ try{p=retryRead(()=>paths(profile));m=markerRead(p)}catch(e){throw Error('CONTROLLER_UNAVAILABLE',{cause:e})}
  if(expectedMarker&&(m.controller!==expectedMarker.controller||m.pid!==expectedMarker.pid))throw Error('CONTROLLER_CHANGED');
- const time=now();
- if(m.updatedAt>time||time-m.updatedAt>MAX_AGE)throw Error('CONTROLLER_UNAVAILABLE');
+ const time=observeNotBefore(m.updatedAt,now);
+ if(time===null||time-m.updatedAt>MAX_AGE)throw Error('CONTROLLER_UNAVAILABLE',{cause:Error(time===null?'MARKER_FUTURE':'MARKER_STALE')});
  const name=req.requestId+'.'+req.phase+'.json',claim=path.join(p.claimed,name),file=path.join(p.inbox,name);
  if(fs.existsSync(claim))throw Error('ALREADY_CLAIMED');
  try{atomicallyPublish(file,{version:1,controller:m.controller,expiresAt:time+TTL,request:req})}
@@ -78,9 +108,11 @@ function startUpdateMailbox({profile,handle,now=Date.now,intervalMs=1000}){
     try{fs.linkSync(source,target)}catch(e){if(e.code==='EEXIST')continue;throw e}
     fs.unlinkSync(source);
     let box;try{box=readJson(target)}catch{continue}
-    const req=validateHandoffRequest(box?.request),time=now();
-    if(!sameOwner()||box?.version!==1||box.controller!==controller||!Number.isSafeInteger(box.expiresAt)||
-       box.expiresAt<=time||box.expiresAt>time+TTL||!req||req.requestId!==match[1]||req.phase!==match[2])continue;
+    const req=validateHandoffRequest(box?.request);
+    if(box?.version!==1||box.controller!==controller||!Number.isSafeInteger(box.expiresAt)||!req||req.requestId!==match[1]||req.phase!==match[2])continue;
+    const time=observeNotBefore(box.expiresAt-TTL,now);
+    if(time===null||box.expiresAt<=time||!sameOwner())continue;
+    const latest=now();if(!Number.isSafeInteger(latest)||latest<box.expiresAt-TTL||latest>=box.expiresAt)continue;
     await handle(req,box.expiresAt);
     return true;
    }
@@ -102,10 +134,9 @@ function createUpdateMailboxClient(profile,requestId,{timeoutMs=12000,pollMs=50}
  if(!UUID.test(requestId||'')||!Number.isInteger(timeoutMs)||timeoutMs<100||timeoutMs>60000||!Number.isInteger(pollMs)||pollMs<10||pollMs>1000)throw Error('INVALID_UPDATE_CLIENT');
  let marker,held;const attempted=new Set();
  const receipt=()=>{
-  const p=paths(profile),file=path.join(p.dir,requestId+'.json');
-  let stat;try{stat=fs.lstatSync(file)}catch(e){if(e.code==='ENOENT')return null;throw e}
-  if(stat.nlink!==1)throw Error('RECEIPT_UNTRUSTED');
-  const r=readJson(file),time=Date.parse(r?.time||'');
+  const p=retryRead(()=>paths(profile)),file=path.join(p.dir,requestId+'.json');
+  const r=readJson(file,{optional:true,singleLink:true});if(r===undefined)return null;
+  const time=Date.parse(r?.time||'');
   if(r?.version!==1||r.requestId!==requestId||!UUID.test(r.controller||'')||r.canInstall!==false||!['RESERVED','HELD','EXIT_REQUESTED','BLOCKED','UNKNOWN'].includes(r.status)||!Number.isFinite(time)||time>Date.now()+1000)throw Error('RECEIPT_UNTRUSTED');
   return r;
  };
@@ -116,7 +147,7 @@ function createUpdateMailboxClient(profile,requestId,{timeoutMs=12000,pollMs=50}
   const old=receipt();
   if(name==='prepare'){
    if(old)throw Error('ALREADY_RESERVED');
-   marker=markerRead(paths(profile));
+   marker=markerRead(retryRead(()=>paths(profile)));
   }else if(!old||old.status!=='HELD'||old.controller!==held.controller||old.leaseUntil!==held.leaseUntil)throw Error('HOLD_UNCONFIRMED');
   const req={version:1,kind:'mcpgo-update-handoff',requestId,phase:name};
   if(submitUpdateRequest(profile,req,{expectedMarker:marker}).status!=='QUEUED')throw Error('SUBMISSION_UNKNOWN');

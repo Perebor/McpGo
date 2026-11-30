@@ -219,3 +219,79 @@ test('actual Windows delete-sharing lock releases EXIT publication without repea
  assert.equal(r.status,'EXIT_REQUESTED');assert.equal(f.read(key).status,'EXIT_REQUESTED');
  assert.equal(f.state.holdCalls,1);assert.equal(f.state.quitCalls,1);assert.equal((await done)[0],0);
 });
+
+
+test('transient controller marker read failure is retried before a single mailbox publication',async t=>{
+ const {startUpdateMailbox,submitUpdateRequest}=require('../app/update-mailbox.cjs');
+ const f=fixture(t),key=id(),calls=[];
+ const m=startUpdateMailbox({profile:f.profile,handle:r=>{calls.push(r.phase);return f.controller.handle(r)},now:()=>f.clock.now,intervalMs:10000});t.after(()=>m.close());
+ const marker=path.join(f.profile,'UpgradeHandoff','controller.json'),read=fs.readFileSync;
+ let failures=0;
+ t.mock.method(fs,'readFileSync',(file,...args)=>{
+  if(file===marker&&failures<2){failures++;throw Object.assign(Error('fixture sharing violation'),{code:failures===1?'EPERM':'ENOENT'})}
+  return read(file,...args);
+ });
+ assert.equal(submitUpdateRequest(f.profile,request(key),{now:()=>f.clock.now}).status,'QUEUED');
+ assert.equal(failures,2);assert.equal(fs.readdirSync(path.join(f.profile,'UpgradeHandoff','Inbox')).length,1);
+ await m.poll();assert.deepEqual(calls,['prepare']);assert.equal(f.state.holdCalls,1);
+ assert.throws(()=>submitUpdateRequest(f.profile,request(key),{now:()=>f.clock.now}),/ALREADY_CLAIMED/);
+});
+test('persistent marker read failure does not queue a command or change controller ownership',t=>{
+ const {startUpdateMailbox,submitUpdateRequest}=require('../app/update-mailbox.cjs');
+ const f=fixture(t),key=id(),m=startUpdateMailbox({profile:f.profile,handle:()=>assert.fail('unexpected claim'),now:()=>f.clock.now,intervalMs:10000});t.after(()=>m.close());
+ const marker=path.join(f.profile,'UpgradeHandoff','controller.json'),read=fs.readFileSync;
+ const original=read(marker,'utf8');let attempts=0;
+ const mock=t.mock.method(fs,'readFileSync',(file,...args)=>{if(file===marker){attempts++;throw Object.assign(Error('fixture read lock'),{code:'EACCES'})}return read(file,...args)});
+ assert.throws(()=>submitUpdateRequest(f.profile,request(key),{now:()=>f.clock.now}),/CONTROLLER_UNAVAILABLE/);assert.equal(attempts,5);
+ assert.equal(fs.readdirSync(path.join(f.profile,'UpgradeHandoff','Inbox')).length,0);
+ mock.mock.restore();assert.equal(read(marker,'utf8'),original);
+});
+test('coordinator polls through a transient receipt read error without resubmitting its phase',async t=>{
+ const {startUpdateMailbox,createUpdateMailboxClient}=require('../app/update-mailbox.cjs');
+ const f=fixture(t),key=id(),m=startUpdateMailbox({profile:f.profile,handle:r=>f.controller.handle(r),intervalMs:10});t.after(()=>m.close());
+ const file=path.join(f.profile,'UpgradeHandoff',key+'.json'),read=fs.readFileSync;
+ let failed=false;
+ t.mock.method(fs,'readFileSync',(p,...args)=>{
+  const raw=read(p,...args);
+  if(p===file&&!failed&&JSON.parse(raw).status==='HELD'){failed=true;throw Object.assign(Error('fixture receipt read lock'),{code:'EPERM'})}
+  return raw;
+ });
+ const c=createUpdateMailboxClient(f.profile,key,{timeoutMs:1000,pollMs:10});
+ assert.equal((await c.prepare()).status,'HELD');assert.ok(failed);assert.equal(f.state.holdCalls,1);
+ await assert.rejects(c.prepare(),/ALREADY_ATTEMPTED/);
+ assert.equal((await c.exit()).status,'EXIT_REQUESTED');assert.equal(f.state.quitCalls,1);
+});
+
+
+test('invalid null receipt is not equivalent to an absent receipt and cannot queue prepare',async t=>{
+ const {startUpdateMailbox,createUpdateMailboxClient}=require('../app/update-mailbox.cjs');
+ const f=fixture(t),key=id(),m=startUpdateMailbox({profile:f.profile,handle:()=>assert.fail('unexpected claim'),intervalMs:10000});t.after(()=>m.close());
+ fs.writeFileSync(path.join(f.profile,'UpgradeHandoff',key+'.json'),'null');
+ const c=createUpdateMailboxClient(f.profile,key,{timeoutMs:100,pollMs:10});
+ await assert.rejects(c.prepare(),/RECEIPT_UNTRUSTED/);
+ assert.equal(fs.readdirSync(path.join(f.profile,'UpgradeHandoff','Inbox')).length,0);
+});
+
+
+test('small inter-process clock lag waits for marker time without extending age or accepting a future marker',async t=>{
+ const {startUpdateMailbox,submitUpdateRequest}=require('../app/update-mailbox.cjs');
+ const f=fixture(t),key=id(),calls=[];
+ const m=startUpdateMailbox({profile:f.profile,handle:r=>calls.push(r),now:()=>f.clock.now,intervalMs:10000});t.after(()=>m.close());
+ let reads=0;
+ const r=submitUpdateRequest(f.profile,request(key),{now:()=>++reads===1?f.clock.now-8:f.clock.now});
+ assert.equal(r.status,'QUEUED');assert.ok(reads>=2);
+ const file=path.join(f.profile,'UpgradeHandoff','Inbox',key+'.prepare.json');
+ assert.equal(JSON.parse(fs.readFileSync(file,'utf8')).expiresAt,f.clock.now+15000);
+ assert.throws(()=>submitUpdateRequest(f.profile,request(id()),{now:()=>f.clock.now-1000}),/CONTROLLER_UNAVAILABLE/);
+ assert.equal(fs.readdirSync(path.dirname(file)).length,1);await m.poll();assert.equal(calls.length,1);
+});
+test('small claim clock lag waits until issuedAt; far-future claims stay blocked and TTL unchanged',async t=>{
+ const {startUpdateMailbox,submitUpdateRequest}=require('../app/update-mailbox.cjs');
+ const f=fixture(t),base=f.clock.now,calls=[];let lag=false,reads=0;
+ const now=()=>lag&&++reads>2?base+8:base;
+ const m=startUpdateMailbox({profile:f.profile,handle:(r,expiresAt)=>calls.push({r,expiresAt,observed:now()}),now,intervalMs:10000});t.after(()=>m.close());
+ const key=id();submitUpdateRequest(f.profile,request(key),{now:()=>base+8});lag=true;await m.poll();
+ assert.equal(calls.length,1);assert.equal(calls[0].r.requestId,key);assert.equal(calls[0].expiresAt,base+8+15000);assert.ok(calls[0].observed>=base+8);
+ const far=id();submitUpdateRequest(f.profile,request(far),{now:()=>base+1000});
+ await m.poll();assert.equal(calls.length,1);assert.ok(fs.existsSync(path.join(f.profile,'UpgradeHandoff','Claimed',far+'.prepare.json')));
+});

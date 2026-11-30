@@ -100,8 +100,8 @@ for(const fail of [false,true]){
   assert.equal((await backend()).pid,before.pid);
   const mailboxReceipt=phase=>JSON.parse(fs.readFileSync(path.join(profile,'UpgradeHandoff',requestId+'.json'),'utf8'));
   const request=async phase=>{
-   const r=submitUpdateRequest(profile,{version:1,kind:'mcpgo-update-handoff',requestId,phase});assert.equal(r.status,'QUEUED');
-   return wait(()=>mailboxReceipt(phase),x=>['BLOCKED','UNKNOWN',phase==='prepare'?'HELD':'EXIT_REQUESTED'].includes(x.status));
+   let r;try{r=submitUpdateRequest(profile,{version:1,kind:'mcpgo-update-handoff',requestId,phase})}catch(e){console.log(JSON.stringify({fixture:'mailbox-submit',phase,code:e.code||null,reason:e.message,causeCode:e.cause?.code||null,causeType:e.cause?.name||null,causeReason:e.cause?.message||null}));throw e}assert.equal(r.status,'QUEUED');
+   try{return await wait(()=>mailboxReceipt(phase),x=>['BLOCKED','UNKNOWN',phase==='prepare'?'HELD':'EXIT_REQUESTED'].includes(x.status))}catch(e){console.log(JSON.stringify({fixture:'mailbox-receipt',phase,code:e.code||null,reason:e.message}));throw e}
   };
   const opts={gate,profile,install,candidate,backup,journalRoot,requestId,artifact,artifactSha,expectedInstalled,expectedCandidate,
    preflight:async()=>gate.drainedFor(requestId)&&digestFile(pausedFile(profile))===durableHash,
