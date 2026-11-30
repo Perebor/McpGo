@@ -66,8 +66,13 @@ export function safeEvidence(e={}) {
   'assistantActivitySeen','virtualizedProof'];
  const integers=['checks','userCountDelta','assistantRevisionDelta','userInsertionDelta'];
  const out={code:typeof e.code==='string'&&/^[A-Z0-9_]{2,64}$/.test(e.code)?e.code:'UNSPECIFIED'};
+ // Only a fixed vocabulary can cross the diagnostic boundary. Never persist DOM IDs or text.
+ if(out.code==='NEXT_TASK_REPLY_NOT_IDENTIFIED'&&['LEGACY_ORDER_UNVERIFIED','MODERN_USER_IDENTITY',
+  'MODERN_USER_BUBBLES','MODERN_ASSISTANT_ROLES','MODERN_RESPONSE_BODY','MODERN_RESPONSE_ID',
+  'MODERN_TURN_STATE','MODERN_TURN_AMBIGUOUS'].includes(e.replyIdentityReason))out.replyIdentityReason=e.replyIdentityReason;
  for(const key of boolean)if(typeof e[key]==='boolean')out[key]=e[key];
  for(const key of integers)if(Number.isSafeInteger(e[key]))out[key]=Math.max(-100000,Math.min(100000,e[key]));
+ if(out.messageFound===true&&out.urlMatched===true&&out.lastTextMatched===true&&out.clickCommitted===true&&/^[a-f0-9]{64}$/.test(e.verifiedUserIdHash||''))out.verifiedUserIdHash=e.verifiedUserIdHash;
  return out;
 }
 export function explainEvidence(e={}) {

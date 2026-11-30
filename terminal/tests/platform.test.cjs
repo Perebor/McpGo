@@ -42,3 +42,9 @@ test('Windows PowerShell captures redirected output; macOS shell retains isolate
  assert.equal(p.commandDetached('darwin'),true);
  assert.equal(p.commandDetached('linux'),true);
 });
+
+test('noninteractive Windows commands request a hidden PowerShell window',()=>{
+ const spec=p.commandSpec('Write-Output ok','win32');
+ const index=spec.args.indexOf('-WindowStyle');
+ assert.ok(index>=0);assert.equal(spec.args[index+1],'Hidden');
+});

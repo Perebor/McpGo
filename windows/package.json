@@ -1,6 +1,6 @@
 {
   "name": "mcpgo-windows",
-  "version": "2.1.0-preview.11-local.1",
+  "version": "2.1.0-preview.49-local.5",
   "private": true,
   "description": "McpGo Windows desktop agent",
   "main": "app/main.cjs",
@@ -42,6 +42,7 @@
         "filter": [
           "platform.js",
           "stateless_server.js",
+          "maintenance-gate.cjs",
           "job_runtime.js",
           "job_worker.js",
           "resource_locks.js",
@@ -107,7 +108,24 @@
         "from": "../messaging",
         "to": "mcpgo-runtime/messaging",
         "filter": [
-          "hub.py"
+          "hub.py",
+          "maintenance_gate.py",
+          "work_queue.py",
+          "delegated_auth.py",
+          "autosend_bridge.py"
+        ]
+      },
+      {
+        "from": "../execution",
+        "to": "mcpgo-runtime/execution",
+        "filter": [
+          "role_engine.py",
+          "role_worker.py",
+          "hub_role_adapter.py",
+          "usage_ledger.py",
+          "usage_adapter.py",
+          "usage_cli.py",
+          "codex_usage.py"
         ]
       },
       {

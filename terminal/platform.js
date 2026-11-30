@@ -7,12 +7,12 @@ const {spawnSync} = require('node:child_process');
 function isWindows(platform=process.platform) { return platform === 'win32'; }
 function dataRoot(platform=process.platform, env=process.env, home=os.homedir()) {
   if(isWindows(platform)) return path.win32.join(env.LOCALAPPDATA || path.win32.join(home,'AppData','Local'),'McpGo');
-  return path.join(home,'Library','Application Support','McpGo');
+  return path.posix.join(home,'Library','Application Support','McpGo');
 }
 function jobRoot(platform=process.platform, env=process.env, home=os.homedir()) {
   if(env.MCPGO_JOB_ROOT) return env.MCPGO_JOB_ROOT;
   if(isWindows(platform)) return path.win32.join(dataRoot(platform,env,home),'OneShotJobs');
-  return path.join(home,'Library','Application Support','ChatTerminalHub','OneShotJobs');
+  return path.posix.join(home,'Library','Application Support','ChatTerminalHub','OneShotJobs');
 }
 function commandSpec(command, platform=process.platform) {
   if(!isWindows(platform)) return {file:'/bin/zsh',args:['-lc',command]};
@@ -22,7 +22,7 @@ function commandSpec(command, platform=process.platform) {
   const utf8='[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding;\n';
   const encoded=Buffer.from(utf8+command,'utf16le').toString('base64');
   if(encoded.length>24576) throw Error('WINDOWS_COMMAND_TOO_LONG');
-  return {file:'powershell.exe',args:['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',encoded]};
+  return {file:'powershell.exe',args:['-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-EncodedCommand',encoded]};
 }
 function commandDetached(platform=process.platform) { return !isWindows(platform); }
 function childEnv(platform=process.platform, env=process.env, home=os.homedir()) {

@@ -1,10 +1,14 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
+import path from 'node:path';
+import gateModule from '../terminal/maintenance-gate.cjs';
+const maintenance=gateModule.configuredGate();
 import {deliverViaPlaywright,reconcileViaPlaywright,observeExistingChat} from './delivery.mjs';
 import {probeBrowserHealth} from './browser-health.mjs';
 import {safeEvidence,explainEvidence} from './chat-state.mjs';
 import {verificationReceipt,canReconcile,expired,scheduleNextCheck,finishUnknown,finishVerified,recheckUnknown,restoreAttemptEvidence} from './reconciliation.mjs';
-import {readState,writeState,newTask,arm,pause,dueTasks,markUnknownOnBoot,validateInput,rescheduleAfterAttempt,getOrCreateControlToken,setIntervalOffset,hasUnresolvedTask,assertTaskMutable} from './core.mjs';
+import {readState,writeState,newTask,arm,pause,dueTasks,markUnknownOnBoot,validateInput,rescheduleAfterAttempt,getOrCreateControlToken,setIntervalOffset,hasUnresolvedTask,assertTaskMutable,stateFile} from './core.mjs';
+import {nextTransitionJournal} from './transition-journal.mjs';
 import {stableSlotId,recordSlot,safeSlotStatus} from './schedule.mjs';
 import {trackSmartContinuation} from './smart-continuation.mjs';
 import {conversationState,conversationStates,eligibleToSend,nextDue,canObserveTask,competingScheduleForChat} from './conversation-fsm.mjs';
@@ -13,29 +17,87 @@ import {deferBusyIntervalRetry,confirmedBusyRetryReason} from './busy-retry.mjs'
 import {chooseSmartAction,smartTaskMessage,promoteSmartReceipt,validateSmartConfiguration,resumeSmartTaskFromOwnerPause} from './smart-v2.mjs';
 import {readSmartBrowserOutcome} from './smart-v2-browser.mjs';
 import {requestForceRemove,finalizeForcedRemovals,visibleTasks} from './force-remove.mjs';
-import {assessWorkReadiness,commitWorkReadiness,workEfficiency} from './smart-work-ready.mjs';
-import {TabApproval,mayAutoObserve,mayAutoDispatch} from './tab-approval.mjs';
+import {planChatHandoff} from './chat-handoff.mjs';
+import {assessWorkReadiness,commitWorkReadiness,workEfficiency,shouldRetryExternalVerification,rearmVerifiedExternalWork} from './smart-work-ready.mjs';
+import {KNOWN_WORK_POLICIES,inspectWorkResult,commitObservedWorkResult} from './work-result.mjs';
+import {verifyGitHubWork} from './github-work-adapter.mjs';
+import {GitHubCIObserver} from './github-ci-evidence.mjs';
+import {TabApproval,mayAutoObserve,mayAutoDispatch,createNextTaskBinding,canRevalidateNextTaskBinding,revalidateNextTaskBinding} from './tab-approval.mjs';
+import {BrowserGenerationGuard,readBrowserGeneration} from './browser-generation.mjs';
+import {sameChatGPTConversation} from '../playwright/chatgpt-url.mjs';
 import {PersistentTabRecovery,loadTabConsent,allowedTarget} from './persistent-tabs.mjs';
 import {autosendMcp} from './browser-client.mjs';
+import {inspectExtensionConnection} from './extension-diagnostic.mjs';
+import {modelUsageEventForAttempt,syncModelUsageLedger,readModelUsageSummary} from './model-use-ledger.mjs';
+import {createLocalCycleAutomation,loadLocalCyclePolicy} from './local-cycle-automation.mjs';
 
 const PORT=Number(process.env.MCPHUB_AUTOSEND_PORT || 8972);
 let backendOnline=false;let backendLastError='';let browserOnline=false;let browserLastError='';let browserLastSeen=null;let workerBusy=false;
+let extensionProtocolReady=null,extensionProbeAt=null,extensionProbeEpoch=0;
+function resetExtensionProbe(status=null){
+ extensionProbeEpoch++;
+ extensionProtocolReady=status;extensionProbeAt=null;
+}
 const approvedTabs=new TabApproval();
+const browserGenerationGuard=new BrowserGenerationGuard();
+const managedBrowserRequired=process.env.MCPHUB_AUTOSEND_REQUIRE_MANAGED_BROWSER==='1';
+const managedBrowserAvailable=()=>!managedBrowserRequired||readBrowserGeneration()!==null;
+function invalidateForBrowserGeneration(){
+ const changed=browserGenerationGuard.sync(approvedTabs);
+ if(changed){browserOnline=false;resetExtensionProbe();}
+ return changed;
+}
+const githubCI=new GitHubCIObserver();
 const tabRecovery=new PersistentTabRecovery({
  client:autosendMcp(),config:null,approval:approvedTabs,
  verify:t=>checkPreview(t,(task,options)=>observeExistingChat(task,{...options,client:autosendMcp()}))
 });
 let lastTabRecoveryCheck=0;
 const CHECK_MS=Number(process.env.MCPHUB_AUTOSEND_CHECK_MS||10000);
+const bootClaim=maintenance?.enter('autosend-boot');
 const CONTROL_TOKEN=getOrCreateControlToken();
 const db=readState();
+// Capture the last durable state BEFORE startup recovery: both migration and
+// recovery transitions must be recorded, never silently rewritten.
+let lastPersistedTasks=db.tasks.map(t=>({...t}));
 markUnknownOnBoot(db);
 finalizeForcedRemovals(db);
-writeState(db);
 const MAX_IN_FLIGHT=240000;
-function persist(){writeState(db)}
+const usageLedgerPath=path.join(path.dirname(stateFile),'usage.sqlite3');
+let usageLedgerFault=null;
+let localCycle=createLocalCycleAutomation({ledger:usageLedgerPath,policy:null});
+let localCyclePolicyState='NOT_CONFIGURED';
+try{
+ const policy=loadLocalCyclePolicy(path.join(path.dirname(stateFile),'local-cycle-policy.json'));
+ if(policy){localCycle=createLocalCycleAutomation({ledger:usageLedgerPath,policy});localCyclePolicyState='CONFIGURED';}
+}catch{localCyclePolicyState='INVALID_POLICY';}
+function modelUsageStatus(){
+ try{
+  if(usageLedgerFault)return {state:'UNKNOWN',reason:usageLedgerFault,rows:[]};
+  return {state:'LOCAL_AUTOSEND_RECEIPTS',localCycleAutomation:localCyclePolicyState,rows:readModelUsageSummary(usageLedgerPath)};
+ }catch{
+  return {state:'UNKNOWN',reason:'LEDGER_READ_UNAVAILABLE',rows:[]};
+ }
+}
+function persist(){
+ const update=nextTransitionJournal({before:lastPersistedTasks,after:db.tasks,
+  journal:db.transition_log,sequence:db.transition_sequence});
+ // Commit the journal and task mutation in ONE atomic tasks.json rename.
+ // Do not advance the checkpoint until the encrypted state write succeeds.
+ writeState({...db,transition_log:update.log,transition_sequence:update.sequence});
+ db.transition_log=update.log;db.transition_sequence=update.sequence;
+ lastPersistedTasks=db.tasks.map(t=>({...t}));
+ // Mirror committed, explicitly tagged receipts to local SQLite automatically.
+ // If unavailable, never interrupt/redo a ChatGPT Send; retry idempotently at
+ // the next persisted transition and mark metrics UNKNOWN until reconciled.
+ try{syncModelUsageLedger(db,usageLedgerPath);usageLedgerFault=null;}
+ catch{usageLedgerFault='LEDGER_SYNC_UNAVAILABLE';}
+}
+persist();
+bootClaim?.();
 function now(){return new Date().toISOString()}
-function find(id){const t=db.tasks.find(t=>t.id===id);if(!t)throw Error('Расписание не найдено.');return t}
+function find(id){const t=db.tasks.find(t=>t.id===id);if(!t)throw Error('Расписание не найдено.');
+ if(t.handoff_archived_at)throw Error('Чат архивирован при передаче контекста: повторный запуск запрещён.');return t}
 function authenticated(req){
  const provided=req.headers['x-mcphub-token'];
  return req.headers['x-mcphub-client']==='native' && !req.headers.origin &&
@@ -58,31 +120,85 @@ function historySummary(){
  }
  return counts;
 }
-function view(){return {ok:true,tasks:visibleTasks(db).map(t=>({...t,work_efficiency:workEfficiency(t),browserConfirmed:approvedTabs.has(t.id)})),attempts:db.attempts.slice(-100).reverse(),
+function view(){invalidateForBrowserGeneration();return {ok:true,tasks:visibleTasks(db).map(t=>({...t,work_efficiency:workEfficiency(t),browserConfirmed:approvedTabs.has(t.id)})),attempts:db.attempts.slice(-100).reverse(),
  historySummary:historySummary(),
+ modelUsage:modelUsageStatus(),
  conversations:conversationStates(visibleTasks(db)),
  deliverySupported:true,deliveryReason:!backendOnline?'Ожидание Playwright Extension AutoSend: '+(backendLastError||'проверяем подключение'):
   browserOnline?'Выделенная группа AutoSend доступна; проверьте выбранный чат.':
   'Выделенный Playwright backend запущен; выберите чат через расширение.',
- extensionConnected:backendOnline&&browserOnline,extensionTransport:'Playwright MCP · расширение Chrome',
+ browserBackendReachable:backendOnline,
+ // Legacy extensionConnected expresses a confirmed *chat tab*, not a wire probe.
+ extensionConnected:backendOnline&&browserOnline,
+ extensionTransportConnected:backendOnline?extensionProtocolReady:false,
+ extensionProbeAt,chatTabApprovedCount:approvedTabs.size,
+ extensionTransport:'Playwright MCP · расширение Chrome',
  // Native client decodes this as a structured ChromePageDiagnostic, not a string.
  extensionDiagnostic:null,extensionLastSeen:browserLastSeen,
  extensionVersion:'Playwright Extension',requiredExtensionVersion:'Playwright Extension',busyTask:db.tasks.find(t=>['checking','sending','verifying'].includes(t.status))?.id||'',serverTime:now()};}
+async function probeExtensionReadOnly(){
+ invalidateForBrowserGeneration();
+ if(!managedBrowserAvailable())return {connected:false,reason:'HOST_LEASE_UNKNOWN',sendBlocked:true};
+ if(workerBusy)return {connected:false,reason:'AUTOSEND_BUSY',sendBlocked:true};
+ if(!backendOnline)return {connected:false,reason:'PLAYWRIGHT_BACKEND_UNAVAILABLE',sendBlocked:true};
+ workerBusy=true;
+ try{
+  const epoch=extensionProbeEpoch;
+  const result=await inspectExtensionConnection(autosendMcp());
+  // An old tools/list response is not evidence about the new backend.
+  invalidateForBrowserGeneration();
+  if(epoch!==extensionProbeEpoch||!backendOnline)
+   return {connected:false,reason:'PLAYWRIGHT_MCP_PROBE_STALE',chatTabApprovedCount:approvedTabs.size,sendBlocked:true};
+  extensionProtocolReady=result.connected;
+  extensionProbeAt=now();
+  return {...result,chatTabApprovedCount:approvedTabs.size,sendBlocked:true};
+ }finally{workerBusy=false;}
+}
 async function previewTask(id){
+ invalidateForBrowserGeneration();
+ if(!managedBrowserAvailable())return {ready:false,chatFound:false,code:'HOST_LEASE_UNKNOWN',reason:'Independent browser host is not confirmed',sendBlocked:true};
  if(workerBusy)return {ready:false,reason:'Браузер занят текущей операцией.',sendBlocked:true};
  const t=find(id);
+ const generation=readBrowserGeneration(),revision=t.schedule_revision;
  workerBusy=true;
  try{
   let health;
   try{health=await probeBrowserHealth();}
-  catch(e){return {ready:false,chatFound:false,
+  catch(e){approvedTabs.update(t.id,false);browserOnline=approvedTabs.size>0;return {ready:false,chatFound:false,
     reason:'Выделенный Playwright backend недоступен: '+String(e.message||e).slice(0,120),sendBlocked:true};}
-  if(!health.connected)return {ready:false,chatFound:false,reason:health.reason,sendBlocked:true};
+  if(!health.connected){approvedTabs.update(t.id,false);browserOnline=approvedTabs.size>0;return {ready:false,chatFound:false,reason:health.reason,sendBlocked:true};}
   const result=await checkPreview(t,observeExistingChat);
-  approvedTabs.update(t.id,result.chatFound===true);
+  invalidateForBrowserGeneration();
+  if(readBrowserGeneration()!==generation||!db.tasks.includes(t)||revision!==t.schedule_revision)
+   return {ready:false,chatFound:false,code:'PREVIEW_STALE',reason:'Browser or task changed during preview',sendBlocked:true};
+  approvedTabs.update(t.id,result.chatFound===true&&result.code!=='WRONG_CONVERSATION');
+  if(t.next_task_mode===true){
+   const binding=createNextTaskBinding(t,generation,result);
+   if(binding){t.next_task_binding=binding;persist();}
+   else if(t.next_task_binding&&(result.chatFound!==true||result.code==='WRONG_CONVERSATION')){delete t.next_task_binding;persist();}
+  }
   browserOnline=approvedTabs.size>0;
   if(result.chatFound===true)browserLastSeen=now();
   return {...result,checkedAt:now()};
+ }finally{workerBusy=false;}
+}
+let lastNextTaskRecoveryCheck=0;
+async function recoverNextTaskBinding(){
+ if(workerBusy||!backendOnline||Date.now()-lastNextTaskRecoveryCheck<60000)return false;
+ invalidateForBrowserGeneration();
+ const gen=readBrowserGeneration();
+ const unique=t=>!db.tasks.some(other=>other.id!==t.id&&sameChatGPTConversation(other.url,t.url));
+ const candidates=db.tasks.filter(t=>!approvedTabs.has(t.id)&&canRevalidateNextTaskBinding(t,gen)&&unique(t));
+ if(candidates.length!==1)return false;
+ const t=candidates[0];
+ lastNextTaskRecoveryCheck=Date.now();workerBusy=true;
+ try{
+  // Only inspect an already owned exact tab. Never provision or move tabs.
+  const proof=await revalidateNextTaskBinding(t,{readGeneration:readBrowserGeneration,
+   verify:task=>checkPreview(task,observeExistingChat)});
+  invalidateForBrowserGeneration();
+  if(!proof||!backendOnline||!db.tasks.includes(t)||!unique(t)||!canRevalidateNextTaskBinding(t,readBrowserGeneration()))return false;
+  approvedTabs.update(t.id,true);browserOnline=approvedTabs.size>0;browserLastSeen=now();return true;
  }finally{workerBusy=false;}
 }
 async function recoverApprovedTabs(){
@@ -104,20 +220,93 @@ async function recoverApprovedTabs(){
 }
 function operation(action,body){
  switch(action){
+  case 'handoff_chat':{
+   const keys=['action','source_id','target_url','owner_confirmed_target','idempotency_key','checkpoint'];
+   if(Object.keys(body).length!==keys.length||Object.keys(body).some(k=>!keys.includes(k)))
+    throw Error('Unsupported chat handoff request fields');
+   const {state:next,receipt}=planChatHandoff(db,{
+    source_id:body.source_id,target_url:body.target_url,
+    owner_confirmed_target:body.owner_confirmed_target,
+    idempotency_key:body.idempotency_key,checkpoint:body.checkpoint
+   },{workerBusy,currentTaskId:currentScheduledTaskId});
+   if(receipt.status==='ALREADY_STAGED')return receipt;
+   // One encrypted atomic snapshot contains BOTH old archive and new paused
+   // task; on persistence error keep the original in-memory store as well.
+   const oldTasks=db.tasks;db.tasks=next.tasks;
+   try{persist()}catch(e){db.tasks=oldTasks;throw e}
+   approvedTabs.update(receipt.source_id,false);
+   browserOnline=approvedTabs.size>0;
+   return receipt;
+  }
+  case 'unlock_handoff':{
+   const keys=['action','id','owner_confirmed_target','checkpoint_sha256',
+    'owner_confirmed_hub','owner_confirmed_browser'];
+   if(Object.keys(body).length!==keys.length||Object.keys(body).some(k=>!keys.includes(k)))
+    throw Error('Unsupported handoff unlock fields');
+   const target=find(body.id);
+   const source=db.tasks.find(x=>x.id===target.handoff_origin_task_id);
+   if(!source?.handoff_archived_at||source.handoff_replaced_by!==target.id||
+      target.handoff_checkpoint_sha256!==source.handoff_checkpoint_sha256)
+    throw Error('Handoff archival chain not verified');
+   if(body.owner_confirmed_target!==target.url||
+      body.checkpoint_sha256!==target.handoff_checkpoint_sha256||
+      body.owner_confirmed_hub!==true||body.owner_confirmed_browser!==true)
+    throw Error('Owner approval missing or does not match the saved handoff');
+   if(workerBusy||target.status!=='paused'||target.enabled||
+      target.manual_once||hasUnresolvedTask(target))
+    throw Error('New chat is busy, not paused, or has an unresolved receipt');
+   if(!approvedTabs.has(target.id))
+    throw Error('New browser tab is not verified; owner must inspect it first');
+   if(target.handoff_requires_owner_reconfigure!==true)
+    return {alreadyUnlocked:true,paused:true,sendBlocked:true};
+   target.handoff_requires_owner_reconfigure=false;
+   target.handoff_owner_confirmed_at=now();
+   persist();
+   return {unlocked:true,paused:true,sendBlocked:true};
+  }
   case 'create':{
-   const t=newTask(body);db.tasks.push(t);persist();return {task:t};
+   const t=newTask(body);
+   if((t.guided_first_run||t.next_task_mode)&&db.tasks.some(x=>x.url===t.url))
+    throw Error('Для этого разговора уже есть задание. Используй существующую карточку, чтобы не создавать дубль.');
+   db.tasks.push(t);persist();return {task:t};
   }
   case 'update':{
-   const t=find(body.id);assertTaskMutable(t);
-   const updated=validateInput(body);
-   if(t.smart_v2){
-    const expectedSlug=t.smart_v2_project==='TD'?'td-astra6':'moi-muzei-istoriia';
-    if(!updated.url.includes(expectedSlug))throw Error('Smart V2: нельзя переместить расписание в другой проект.');
-    validateSmartConfiguration({...t,...updated});
+   const t=find(body.id);
+   assertTaskMutable(t);
+   const allowed=new Set(['action','id','url','message']);
+   if(Object.keys(body).some(key=>!allowed.has(key))||
+      (!Object.hasOwn(body,'url')&&!Object.hasOwn(body,'message')))
+    throw Error('Для редактирования доступны только ссылка на чат и текст задания.');
+   if(workerBusy||currentScheduledTaskId===t.id)
+    throw Error('AutoSend сейчас выполняет операцию. Дождитесь её завершения.');
+   if(t.enabled||t.status!=='paused'||t.manual_once||t.next_at!=null)
+    throw Error('Редактировать можно только выключенное задание на паузе. Сначала поставьте его на паузу.');
+   if(t.smart_v2===true||t.smart_v2_pending_action||t.handoff_requires_owner_reconfigure||t.force_remove_requested_at)
+    throw Error('Это задание ожидает отдельной процедуры Smart V2 или подтверждения переноса; обычное редактирование недоступно.');
+   const updated=validateInput({...t,...body,...(t.next_task_mode?{next_task_mode:true}:{})});
+   if(t.next_task_mode&&updated.next_task_mode!==true)
+    throw Error('Режим следующей задачи нельзя отключить при редактировании.');
+   const urlChanged=updated.url!==t.url;
+   if(urlChanged&&db.tasks.some(other=>other.id!==t.id&&sameChatGPTConversation(other.url,updated.url)))
+    throw Error('Для этого разговора уже есть другое задание. Откройте существующую карточку вместо создания дубля.');
+   const before={...t};
+   try{
+    Object.assign(t,updated);
+    t.schedule_revision=(t.schedule_revision||0)+1;
+    if(urlChanged)delete t.next_task_binding;
+    delete t.watchdog;
+    if(urlChanged)t.first_cycle_started_at=null;
+    pause(t);
+    t.manual_once=false;t.safe_retry_count=0;
+    t.last_error=urlChanged||!approvedTabs.has(t.id)?'Настройки изменены. Подтвердите точную вкладку кнопкой «Проверить без отправки».':'';
+    persist();
+   }catch(error){
+    for(const key of Object.keys(t))delete t[key];
+    Object.assign(t,before);
+    throw error;
    }
-   Object.assign(t,updated);approvedTabs.update(t.id,false);browserOnline=approvedTabs.size>0;t.schedule_revision=(t.schedule_revision||0)+1;
-   if(t.smart_v2){t.smart_v2_last_action=null;t.smart_v2_pending_action=null;}
-   delete t.watchdog;delete t.verification;pause(t);t.manual_once=false;t.safe_retry_count=0;t.last_error='';persist();return {task:t};
+   if(urlChanged){approvedTabs.update(t.id,false);browserOnline=approvedTabs.size>0;}
+   return {task:t,paused:true,sendBlocked:true,requiresPreview:!approvedTabs.has(t.id),urlChanged};
   }
   case 'set_result_trigger':{
    const t=find(body.id);
@@ -156,6 +345,7 @@ function operation(action,body){
    const t=find(body.id);
    if(workerBusy||hasUnresolvedTask(t))throw Error('Smart V2: операция выполняется или квитанция отправки не подтверждена.');
    if(body.enabled===true){
+    if(t.next_task_mode)throw Error('NEXT_TASK_SMART_CONFLICT');
     const candidate={...t,smart_v2_project:body.project};
     validateSmartConfiguration(candidate);
     if((body.project==='TD'&&!t.url.includes('td-astra6'))||
@@ -170,6 +360,24 @@ function operation(action,body){
     delete t.smart_v2_pause_reason;
    }else throw Error('Smart V2: enabled должен быть true/false');
    persist();return {task:t,changed:true,sendBlocked:true};
+  }
+  case 'start_first':{
+   const t=find(body.id);
+   if(t.guided_first_run!==true)throw Error('Это действие доступно только для нового упрощённого запуска.');
+   // A persisted first-run token is idempotent even after process restart.
+   if(t.first_cycle_started_at)return {task:t,alreadyStarted:true,sendBlocked:true};
+   assertTaskMutable(t);
+   if(t.enabled||t.status!=='paused'||t.manual_once||t.next_at)
+    throw Error('Для первого запуска задание должно быть выключено, без ожидающей отправки.');
+   if(workerBusy)throw Error('AutoSend занят. Повтори проверку после завершения текущей операции.');
+   if(!approvedTabs.has(t.id))
+    throw Error('Вкладка разговора не подтверждена. Сначала проверь нужный чат без отправки.');
+   const competing=competingScheduleForChat(db.tasks,t);
+   if(competing)throw Error('В разговоре уже есть другое действующее или неопределённое расписание. Повторный Send запрещён.');
+   delete t.watchdog;
+   arm(t);t.manual_once=true;t.next_at=now();
+   t.first_cycle_started_at=t.next_at;
+   t.safe_retry_count=0;persist();return {task:t,queued:true};
   }
   case 'start':{
    const t=find(body.id);assertTaskMutable(t);
@@ -186,8 +394,11 @@ function operation(action,body){
    delete t.watchdog;arm(t);t.manual_once=false;t.safe_retry_count=0;persist();
    // Try the first interval slot promptly, without waiting for the 10s tick.
    // The same scheduler/receipt guards handle the Send, never this handler.
-   if((t.schedule_mode||'interval')==='interval')
-    setImmediate(()=>{void schedulerTick().catch(()=>{});});
+   if((t.schedule_mode||'interval')==='interval'){
+    const check=()=>{void schedulerTick().catch(()=>{});};
+    if(t.next_task_mode===true)setTimeout(check,Math.max(0,Date.parse(t.next_at)-Date.now())).unref();
+    else setImmediate(check);
+   }
    return {task:t};
   }
   case 'pause':{
@@ -240,6 +451,8 @@ function operation(action,body){
   }
   case 'send_once':{
    const t=find(body.id);assertTaskMutable(t);
+   if(t.handoff_requires_owner_reconfigure)
+    throw Error('New chat handoff requires verified owner approval before any Send.');
    if(t.manual_once && t.status==='scheduled')throw Error('Однократная отправка уже ожидает выполнения.');
    const competing=competingScheduleForChat(db.tasks,t);
    if(competing)throw Error('В том же чате уже есть другое действующее или неопределённое задание (ID '+
@@ -293,14 +506,28 @@ async function monitorContinuations(){
     pause(t);t.last_error='В разговоре сообщение владельца; событийный AutoSend остановлен.';
     persist();return true;
    }
-   const decision=assessWorkReadiness(t,observed);
+   const externalEvidence=await githubCI.check(t,observed);
+   // MCP-05 read-only result accounting. Only a trusted verifier can
+   // produce a VERIFIED outcome; TD CI workflow policy is not assumed.
+   const policy=KNOWN_WORK_POLICIES[t.smart_v2_project];
+   const workProof=policy?await verifyGitHubWork(t,observed,{policy}):null;
+   const workResult=policy?await inspectWorkResult(t,observed,{policy,
+    verify:workProof?async()=>workProof:null}):null;
+   if(commitObservedWorkResult(t,workResult))persist();
+   const decision=assessWorkReadiness(t,observed,{externalEvidence});
    if(decision.pause){
     pause(t);t.smart_v2_pause_reason=decision.reason;
     t.last_error='Smart V2: работа заблокирована или требуется решение владельца.';
     persist();return true;
    }
    if(decision.ready&&commitWorkReadiness(t,decision)){
-    t.last_error='Готовность по отчёту задачи (self-report); следующий Send ожидает повторной read-only проверки.';
+    t.last_error=decision.evidence.source==='github_ci_verified'
+     ?'GitHub PR и CI подтверждены независимо; ждём контрольную проверку перед Send.'
+     :'Готовность по отчёту задачи (self-report); следующий Send ожидает повторной read-only проверки.';
+    persist();return true;
+   }
+   if(rearmVerifiedExternalWork(t,observed,externalEvidence)){
+    t.last_error='GitHub PR/CI повторно подтверждены; восстановлена очередь без нового Send.';
     persist();return true;
    }
    return false;
@@ -314,14 +541,18 @@ function recordAttempt(t,result,error='',evidence=null){
  const proof=evidence||t.verification?.lastEvidence||null;
  const finished=Date.now();
  const started=Date.parse(t.last_attempt_at||'');
- db.attempts.push({id:crypto.randomUUID(),task_id:t.id,time:new Date(finished).toISOString(),
+ const attempt={id:crypto.randomUUID(),task_id:t.id,time:new Date(finished).toISOString(),
    result,error,stage:t.delivery_stage||null,
    slot_id:t.active_slot_id||t.last_slot_id||null,
    scheduled_at:t.active_scheduled_at||t.last_scheduled_at||null,
    started_at:t.last_attempt_at||null,
    duration_ms:Number.isFinite(started)?Math.max(0,finished-started):null,
-   diagnostic:proof?safeEvidence(proof):null});
+   diagnostic:proof?safeEvidence(proof):null};
+ const observation=modelUsageEventForAttempt(t,attempt);
+ if(observation)attempt.model_usage_observation=observation;
+ db.attempts.push(attempt);
  db.attempts=db.attempts.slice(-500);
+ return attempt;
 }
 async function reconcilePending(){
  const t=db.tasks.find(x=>canReconcile(x));
@@ -332,6 +563,7 @@ async function reconcilePending(){
   // Older builds overwrote positive DOM insertion evidence on the next
   // unsuccessful poll. Recover it from THIS click's timestamped journal;
   // still require a fresh exact user bubble and assistant activity.
+  let measuredAttempt=null;
   if(restoreAttemptEvidence(t,db.attempts))persist();
   const result=await reconcileViaPlaywright({...t,message:smartTaskMessage(t)},t.verification);
   if(result.status==='verified'){
@@ -339,7 +571,7 @@ async function reconcilePending(){
    finishVerified(t);
    promoteSmartReceipt(t);
    approvedTabs.update(t.id,true);browserOnline=true;browserLastSeen=now();
-   recordAttempt(t,'verified','',proof);
+   measuredAttempt=recordAttempt(t,'verified','',proof);
   }else if(expired(t)){
    finishUnknown(t,'Интерфейс чата не показал однозначное подтверждение.',result.evidence);
    recordAttempt(t,'unknown',t.last_error);
@@ -347,6 +579,7 @@ async function reconcilePending(){
    scheduleNextCheck(t,result.reason,Date.now(),result.evidence);
   }
   persist();
+  if(measuredAttempt&&!usageLedgerFault)localCycle.onVerified(t,measuredAttempt);
  }catch(e){
   if(expired(t)){
    finishUnknown(t,'Нет достоверной информации после браузерной ошибки',
@@ -364,17 +597,21 @@ async function reconcilePending(){
 // Playwright Extension a 'read-only' browser_tabs(list) can open a fresh
 // chrome-extension://.../connect.html and spawn another group every 30 seconds.
 async function checkExtensionBackend(){
- // Passive port check only; never opens a Chrome tab or extension group.
+ // Passive port check and local backend process epoch: no Chrome browser tools.
+ invalidateForBrowserGeneration();
  try{
   const health=await probeBrowserHealth();
   backendOnline=health.connected;
   backendLastError=health.reason;
-  if(!backendOnline){approvedTabs.reset();browserOnline=false;}
- }catch(e){backendOnline=false;browserOnline=false;backendLastError='Не удалось проверить локальный backend';}
+  if(!backendOnline){approvedTabs.reset();browserOnline=false;resetExtensionProbe(false);}
+ }catch(e){backendOnline=false;browserOnline=false;resetExtensionProbe(false);approvedTabs.reset();backendLastError='Не удалось проверить локальный backend';}
 }
 let lastScheduledTaskId=null;
 let currentScheduledTaskId=null;
 async function runScheduled(){
+ invalidateForBrowserGeneration();
+ if(!managedBrowserAvailable())return false;
+ const dispatchGeneration=readBrowserGeneration();
  if(workerBusy)return false;
  workerBusy=true;
  try {
@@ -404,11 +641,15 @@ async function runScheduled(){
    if(t.force_remove_requested_at)return true;
    let decision;
    if(t.smart_result_gate&&t.schedule_mode==='after_response'&&!t.manual_once){
-    const check=assessWorkReadiness(t,observed,{forDispatch:true});
+    const externalEvidence=await githubCI.check(t,observed,{forDispatch:true});
+    const check=assessWorkReadiness(t,observed,{forDispatch:true,externalEvidence});
     if(!check.ready){
      if(check.pause||observed.kind==='foreign_user'){
       pause(t);t.smart_v2_pause_reason=check.reason||'foreign_user';
       t.last_error='Событийный Smart V2 остановлен: '+(check.reason||'вмешательство владельца');
+     }else if(shouldRetryExternalVerification(t,observed)){
+      t.next_at=new Date(Date.now()+60000).toISOString();
+      t.last_error='GitHub CI: временно нет повторной проверки; retry через 60 секунд без Send.';
      }else if(['busy','unavailable','unstable'].includes(observed.kind)){
       t.next_at=new Date(Date.now()+60000).toISOString();
       t.last_error='Событийный Smart V2: временно занято, повторная проверка через минуту без Send.';
@@ -470,9 +711,27 @@ async function runScheduled(){
   if(t.smart_v2_pending_action&&!outboundSentinel)throw Error('Missing Smart V2 outbound sentinel');
   const result=await deliverViaPlaywright({...t,message:outboundText},async baseline=>{
    if(t.force_remove_requested_at)throw Error('AutoSend: владелец отменил задачу до нажатия Send.');
+   if(managedBrowserRequired&&(!managedBrowserAvailable()||readBrowserGeneration()!==dispatchGeneration))throw Error('HOST_LEASE_UNKNOWN');
+   // Capture Git before Send, not after delivery. A failed measurement does
+   // not authorize a click or award credit; the original guard still runs.
+   await localCycle.beforeSend(t,slotId);
+   if(t.force_remove_requested_at||t.active_slot_id!==slotId||t.status!=='checking')throw Error('SEND_SCOPE_CHANGED_DURING_MEASUREMENT');
+   if(managedBrowserRequired&&(!managedBrowserAvailable()||readBrowserGeneration()!==dispatchGeneration))throw Error('HOST_LEASE_UNKNOWN');
    // Durable identity of the EXACT outbound prompt before the click.
    if(t.smart_v2_pending_action)t.smart_v2_pending_sentinel=outboundSentinel;
-   t.verification=verificationReceipt(baseline);
+   const receipt=verificationReceipt(baseline);
+   if(t.next_task_mode){
+    const marker=baseline.nextTaskMarker,seen=t.next_task_seen??[];
+    if(!Array.isArray(seen)||seen.length>=4096||seen.includes(marker)||
+       !/^[a-f0-9]{64}$/.test(marker||'')||
+       typeof baseline.outboundMessage!=='string'||!baseline.outboundMessage.trim()||
+       baseline.outboundMessage.length>8000)throw Error('NEXT_TASK_RECEIPT_INVALID');
+    // Persist the exact outbound message via the existing encrypted message field.
+    t.message=baseline.outboundMessage;
+    t.next_task_seen=[...seen,marker];
+    receipt.nextTaskMarker=marker;
+   }
+   t.verification=receipt;
    // ID is durable BEFORE click, and the scheduler guards the page click inside a single evaluation.
    // Lost HTTP responses cannot trigger an automatic replay.
    const actionId='autosend:'+crypto.randomUUID();
@@ -480,7 +739,7 @@ async function runScheduled(){
    recordSlot(t,slotId,scheduledAt,'committed');
    t.status='sending';t.delivery_stage='click-committed';t.last_stage_at=now();persist();
    return actionId;
-  });
+  },{beforeNextTask:(anchor,matchesOutbound)=>localCycle.beforeNext(t,anchor,matchesOutbound)});
   if(['CHAT_TAB_MISSING','AMBIGUOUS_CHAT_TABS'].includes(result?.evidence?.code)){
    approvedTabs.update(t.id,false);browserOnline=approvedTabs.size>0;
   }
@@ -493,6 +752,9 @@ async function runScheduled(){
    // this definitive response allows us to retire a reserved operation ID;
    // network errors and ambiguous responses ALWAYS remain in verification.
    const oldActionId=t.verification.actionId;
+   const rejectedMarker=t.verification.nextTaskMarker;
+   if(t.next_task_mode&&rejectedMarker&&Array.isArray(t.next_task_seen)&&t.next_task_seen.at(-1)===rejectedMarker)
+    t.next_task_seen=t.next_task_seen.slice(0,-1);
    t.verification=null;
    t.smart_v2_pending_action=null;
    recordSlot(t,slotId,scheduledAt,'refused');
@@ -530,10 +792,11 @@ async function runScheduled(){
    )+(result.error||'следующая проверка по расписанию')+
      (fastBusyRetry?' Следующая проверка через ~1 минуту.':'');
   }
-  recordAttempt(t,t.status==='verifying'?'verifying':
+  const attempt=recordAttempt(t,t.status==='verifying'?'verifying':
     result.status==='deferred'?(result.reason==='busy'?'busy':'deferred'):result.status,
     t.last_error,result.evidence);
   persist();
+  if(attempt.result==='verified'&&!usageLedgerFault)localCycle.onVerified(t,attempt);
  }catch(e){
   if(t.verification){
    scheduleNextCheck(t,'Проверка прервана',Date.now(),
@@ -558,7 +821,7 @@ async function runScheduled(){
  }
 }
 
-const server=http.createServer(async(req,res)=>{
+const server=http.createServer(gateModule.guardedHandler(maintenance,'autosend-http',async(req,res)=>{
  const host=req.headers.host;
  if(![`127.0.0.1:${PORT}`,`localhost:${PORT}`].includes(host))
   return reply(res,403,{error:'Only local host'});
@@ -577,31 +840,49 @@ const server=http.createServer(async(req,res)=>{
    chunks.push(chunk);
   }
   const body=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  if(body.action==='probe_extension')
+   return reply(res,200,{ok:true,...await probeExtensionReadOnly()});
   if(body.action==='preview')return reply(res,200,{ok:true,...await previewTask(body.id)});
+  if(body.action==='start_first'){
+   const t=find(body.id);
+   if(t.guided_first_run!==true)throw Error('Новый запуск недоступен для этого задания.');
+   if(t.first_cycle_started_at)return reply(res,200,{ok:true,...operation(body.action,body)});
+   assertTaskMutable(t);
+   if(t.enabled||t.status!=='paused'||t.manual_once||t.next_at)
+    throw Error('Для первого запуска задание должно быть выключено.');
+   const result=await previewTask(body.id);
+   if(result.chatFound!==true||result.ready!==true)
+    throw Error('Вкладка ещё не готова: '+String(result.reason||'проверь нужный чат').slice(0,200));
+   return reply(res,200,{ok:true,...operation(body.action,body)});
+  }
   return reply(res,200,{ok:true,...operation(body.action,body)});
  } catch(e) {
   return reply(res,400,{error:String(e.message||e).slice(0,500)});
  }
-});
+},req=>req.method==='GET'&&req.url==='/api/status',res=>reply(res,503,{error:'MAINTENANCE_ACTIVE_OR_UNKNOWN'})));
 server.listen(PORT,'127.0.0.1',()=>console.log('McpGo AutoSend Playwright Extension API on 127.0.0.1:'+PORT));
 let schedulerTickRunning=false;
 async function schedulerTick(){
  if(schedulerTickRunning)return;
+ let release;try{release=maintenance?.enter('autosend-tick')}catch{return}
  schedulerTickRunning=true;
  try{
   expireAmbiguous();
   // One read-only confirmation and one independent scheduled task may run
   // during the same tick. Verifying chat A does NOT starve ready chat B.
-  await reconcilePending();
+  if(managedBrowserAvailable())await reconcilePending();
   // Exact owner-approved tabs only. No Send, never resumes paused tasks.
-  await recoverApprovedTabs();
+  if(managedBrowserAvailable()){
+   await recoverApprovedTabs();
+   await recoverNextTaskBinding();
+  }
   await runScheduled();
   if(Date.now()-lastContinuationCheck>=15000){
    lastContinuationCheck=Date.now();
-   await monitorContinuations();
+   if(managedBrowserAvailable())await monitorContinuations();
   }
   if(finalizeForcedRemovals(db))persist();
- } finally{schedulerTickRunning=false}
+ } finally{schedulerTickRunning=false;release?.()}
 }
 const timer=setInterval(()=>{
  void schedulerTick().catch(()=>{

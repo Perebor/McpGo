@@ -411,7 +411,8 @@ async function verifyActiveUrl(headers,expected,deadlineAt=Infinity){
  return active===expected||sameChatGPTConversation(active,expected);
 }
 
-const server = http.createServer(async (req,res) => {
+const maintenance=(await import('../terminal/maintenance-gate.cjs')).default;
+const server = http.createServer(maintenance.guardedHandler(maintenance.configuredGate(),'browser-proxy',async (req,res) => {
   const requestReceivedAt=Date.now();
   const reqHost = String(req.headers.host || '').toLowerCase();
   if (!['localhost:'+LISTEN_PORT,'127.0.0.1:'+LISTEN_PORT].includes(reqHost)) return error(res,403,'Host forbidden');
@@ -923,7 +924,7 @@ const server = http.createServer(async (req,res) => {
   } catch {
     if (!res.writableEnded) error(res,502,'MCP backend request failed or timed out');
   }
-});
+},req=>req.method==='GET'&&req.url==='/healthz',res=>error(res,503,'MAINTENANCE_ACTIVE_OR_UNKNOWN')));
 server.listen(LISTEN_PORT,'127.0.0.1',()=>{
   console.log('Safe Playwright MCP proxy at http://localhost:' + LISTEN_PORT + '/mcp');
   console.log('Serializes shared-browser tool calls; optional durable write receipts; unsafe arbitrary code blocked');

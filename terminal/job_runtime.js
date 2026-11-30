@@ -20,7 +20,41 @@ function readMeta(job_id){
  try{return JSON.parse(fs.readFileSync(p,'utf8'))}
  catch(e){if(e.code==='ENOENT')throw Error('JOB_NOT_FOUND');throw Error('JOB_STATUS_UNREADABLE')}
 }
+// Windows readers may briefly deny delete sharing. Retry only the same staged
+// write while both file identities and bytes remain unchanged; never rerun a job.
+const JOB_WRITE_RETRY_MS=[10,20,40,80,160,320,640];
+function publicationIdentity(file){
+ try{
+  const s=fs.lstatSync(file);
+  if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1)throw Error('JOB_PUBLICATION_UNTRUSTED');
+  return {dev:s.dev,ino:s.ino,bytes:fs.readFileSync(file)};
+ }catch(e){if(e.code==='ENOENT')return null;throw e}
+}
+function samePublication(file,expected){
+ try{
+  const actual=publicationIdentity(file);
+  return expected===null?actual===null:actual!==null&&actual.dev===expected.dev&&
+   actual.ino===expected.ino&&actual.bytes.equals(expected.bytes);
+ }catch{return false}
+}
+function publishJobFile(staged,target,previous){
+ if(process.platform!=='win32'){fs.renameSync(staged,target);return}
+ const payload=publicationIdentity(staged);
+ if(!payload)throw Error('JOB_PUBLICATION_MISSING');
+ for(let attempt=0;;attempt++){
+  if(!samePublication(staged,payload)||!samePublication(target,previous))
+   throw Error('JOB_PUBLICATION_CONFLICT');
+  try{fs.renameSync(staged,target);return}
+  catch(e){
+   if(!['EPERM','EACCES','EBUSY'].includes(e.code)||attempt>=JOB_WRITE_RETRY_MS.length)throw e;
+   if(!samePublication(staged,payload)||!samePublication(target,previous))
+    throw Error('JOB_PUBLICATION_UNCERTAIN');
+   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,JOB_WRITE_RETRY_MS[attempt]);
+  }
+ }
+}
 function atomicWrite(file,data){
+ const previous=process.platform==='win32'?publicationIdentity(file):null;
  const temp=file+'.'+crypto.randomBytes(6).toString('hex')+'.tmp';
  let fd;
  try{
@@ -28,7 +62,7 @@ function atomicWrite(file,data){
   fs.writeFileSync(fd,JSON.stringify(data)+'\n');
   fs.fsyncSync(fd);
   fs.closeSync(fd);fd=null;
-  fs.renameSync(temp,file);
+  publishJobFile(temp,file,previous);
   try{const d=fs.openSync(path.dirname(file),'r');try{fs.fsyncSync(d)}finally{fs.closeSync(d)}}catch{}
  }finally{
   if(fd!==undefined&&fd!==null)fs.closeSync(fd);
@@ -372,4 +406,19 @@ function recover(args={}){
  note:'Only registered McpGo operations are recoverable. Never replay an unknown shell command or browser action.'}
 }
 function lockStatus(args={}){return args.resource_key!==undefined?locks.inspect(args.resource_key):locks.list(args)}
-module.exports={tools,startJob,getStatus,recent,cancel,result,output,watch,logs,recover,lockStatus,atomicWrite,dir,ensureRoot,readMeta};
+// Full durable registry, not the limited recent-jobs display.
+function maintenanceIdle(){
+ try{
+  let entries;try{entries=fs.readdirSync(ROOT,{withFileTypes:true})}catch(e){if(e.code==='ENOENT')return true;throw e}
+  if(entries.length>50000)return false;
+  for(const entry of entries){
+   if(!JOB_ID_PATTERN.test(entry.name))continue;
+   if(!entry.isDirectory()||entry.isSymbolicLink())return false;
+   const state=summarize(entry.name);
+   if(!['exited','cancelled','launch_error'].includes(state.state)||!state.finished_at)return false;
+  }
+  const u=uncertainClaims(1);
+  return u.unknown_jobs.length===0&&u.unreadable_claims===0;
+ }catch{return false}
+}
+module.exports={tools,startJob,getStatus,recent,cancel,result,output,watch,logs,recover,lockStatus,atomicWrite,dir,ensureRoot,readMeta,maintenanceIdle};

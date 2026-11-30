@@ -28,7 +28,7 @@ test('official shared-browser-context keeps extension group common to MCP client
  assert.ok(cfg.args.includes('--background'));
  assert.ok(!cfg.args.includes('--no-tab-group'));
 });
-test('only bounded metadata compatibility patch remains, and is idempotent',()=>{
+test('bounded compatibility patches are idempotent and preserve group lifecycle',()=>{
  assert.deepEqual(patchSource(core),{source:core,modified:false});
  const other=core.replace('const last = !shared || !clientCount;','const last = alternativeLifecycle();');
  assert.equal(patchSource(other).modified,false,'no group lifecycle monkey-patching');

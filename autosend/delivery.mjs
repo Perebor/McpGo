@@ -1,7 +1,7 @@
 import {fingerprint,combinedEvidence} from './reconciliation.mjs';
 import {autosendMcp,ExtensionMcpClient} from './browser-client.mjs';
 import {classifyChatState,sameReadySnapshot,STABLE_READY_INTERVAL_MS,safeEvidence} from './chat-state.mjs';
-import {buildGuardedClick,parseGuardedResult} from './guarded-send.mjs';
+import {buildGuardedClick,parseGuardedResult,readReplyIdentity} from './guarded-send.mjs';
 import {buildEventWait} from './browser-events.mjs';
 import {probeStreamInPage,streamBusy,streamReady} from './stream-monitor.mjs';
 import {sameChatGPTConversation} from '../playwright/chatgpt-url.mjs';
@@ -96,20 +96,9 @@ export const pageInspection=`() => {
    return text.length>0 && text.length<=220 && interruptionPattern.test(text);
   })
  );
- const responseText=[...document.querySelectorAll('[data-message-author-role="assistant"],[data-testid="conversation-turn"]')]
-  .filter(el=>!el.closest?.('[data-message-author-role="user"],[class~="bg-user-message"]'))
-  .at(-1)?.innerText||'';
-
- // ChatGPT's current UI no longer provides data-message-author-role or
- // conversation-turn for every message. The bg-user-message token identifies
- // the actual user bubble (one per message), unlike nested group/user-message
- // wrappers (two per message). Never count main text or assistant echoes here.
- const legacyUsers=[...document.querySelectorAll('[data-message-author-role="user"]')];
- const modernUsers=[...document.querySelectorAll('[class~="bg-user-message"]')];
- // Extra explicit user-author markers, never count assistant/main text.
- const testidUsers=[...document.querySelectorAll('[data-testid="user-message"]')];
- const users=legacyUsers.length?legacyUsers:modernUsers.length?modernUsers:testidUsers;
- const assistants=[...document.querySelectorAll('[data-message-author-role="assistant"]')];
+ const identity=(${readReplyIdentity.toString()})(document,vis);
+ const {users,assistantCount,latestAssistantAfterUser,latestAssistantId,latestAssistantTail}=identity;
+ const responseText=identity.responseText;
  const turns=[...document.querySelectorAll('[data-testid="conversation-turn"],[data-message-id],[data-message-author-role],main article')];
  const send=[...document.querySelectorAll('[data-testid="send-button"]')].filter(vis);
  const main=document.querySelector('main');
@@ -120,10 +109,10 @@ export const pageInspection=`() => {
   editorSelector:editor?.id==='prompt-textarea'?'#prompt-textarea':'[contenteditable="true"][role="textbox"]',
   sendCount:sendButtons.length,sendEnabled:sendButtons.length===1&&!sendButtons[0].disabled&&sendButtons[0].getAttribute('aria-disabled')!=='true',
   sendSelector:sendButtons.length===1?(sendButtons[0].getAttribute('data-testid')==='send-button'?'[data-testid="send-button"]':'button[aria-label="'+sendButtons[0].getAttribute('aria-label')+'"]'):null,
-  turnCount:turns.length,genericTitle,
-  stop,busyText,connectionInterrupted,continuationAvailable:continuationButtons.length>0,progressText:responseText.slice(-1500),userCount:users.length,assistantCount:assistants.length,
+  turnCount:Math.max(turns.length,identity.modernTurnCount),genericTitle,latestAssistantAfterUser,latestAssistantId,latestAssistantTail,replyIdentityReason:identity.replyIdentityReason,
+  stop,busyText,connectionInterrupted,continuationAvailable:continuationButtons.length>0,progressText:responseText.slice(-1500),userCount:users.length,assistantCount,
   lastUserText:users.length?(users.at(-1).innerText||users.at(-1).textContent||'').trim():null,
-  lastUserId:users.length?(users.at(-1).getAttribute?.('data-message-id')||users.at(-1).closest?.('[data-message-id]')?.getAttribute?.('data-message-id')||null):null,
+  lastUserId:identity.lastUserId,
   lastUserTexts:users.slice(-2).map(e=>(e.innerText||e.textContent||'').trim()),
   assistantRevision:observation?.revision??null,
   lastAssistantMutationAt:observation?.lastChangedAt??null,
@@ -224,11 +213,12 @@ export function deliveryEvidence(before,after,message,expectedUrl,previousEviden
    observations.userInsertionDelta>0&&
    observations.assistantActivitySeen===true;
  const verified=countedProof||virtualizedProof;
+ const verifiedUserIdHash=verified&&stableReplyId(before?.lastUserId)&&stableReplyId(after?.lastUserId)&&before.lastUserId!==after.lastUserId?fingerprint(after.lastUserId):undefined;
  const code=verified?
    (virtualizedProof&&!countedProof?'USER_BUBBLE_VERIFIED_VIRTUALIZED':'USER_BUBBLE_VERIFIED'):
    current.code;
  return safeEvidence({...observations,...current,
-   code,messageFound:verified,virtualizedProof:virtualizedProof&&!countedProof,
+   code,messageFound:verified,verifiedUserIdHash,virtualizedProof:virtualizedProof&&!countedProof,
    // Carry positive observations forward; count deltas and current URL still
    // reflect this specific snapshot and are not accepted without live match.
    editorCleared:observations.editorCleared,
@@ -245,6 +235,17 @@ function generationIdle(page){
  if(page.streamStatus==='UNKNOWN'||page.streamStatus==='IS_STREAMING')return false;
  if(page.streamStatus==='COMPLETE')return !streamBusy(page);
  return !page.stop&&!page.busyText;
+}
+const stableReplyId=id=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
+/** Stable, complete, explicitly identified response only; no message text is exported. */
+export function completedReplyUserAnchor(page,steady,url){
+ if(!page||!steady||!sameChatGPTConversation(page.url,url)||!sameChatGPTConversation(steady.url,url)||
+    page.latestAssistantAfterUser!==true||steady.latestAssistantAfterUser!==true||!generationIdle(page)||!generationIdle(steady)||
+    page.connectionInterrupted||steady.connectionInterrupted||page.continuationAvailable||steady.continuationAvailable||
+    !stableReplyId(page.lastUserId)||!stableReplyId(page.latestAssistantId)||page.lastUserId===page.latestAssistantId||
+    page.lastUserId!==steady.lastUserId||page.latestAssistantId!==steady.latestAssistantId||
+    typeof page.latestAssistantTail!=='string'||!page.latestAssistantTail.trim()||page.latestAssistantTail!==steady.latestAssistantTail)return null;
+ return fingerprint(page.lastUserId);
 }
 // The composer can trigger React mutations in <main> even when an answer is
 // complete. Only actual stream progress, a changed conversation, or changed
@@ -345,9 +346,45 @@ export function classifyPreflightError(error){
  return {code:'OBSERVATION_FAILED',
   message:'Проверка состояния страницы прервана; Send не нажимался'};
 }
+// Owner-enabled continuation only; the assistant text is data, never a local command.
+// Diagnostic-only classification: never grants eligibility or exposes chat text.
+function nextTaskWaitEvidence(page,task){
+ const result=(code,error)=>({status:'deferred',reason:'next_task_wait',error,evidence:safeEvidence({code,clickCommitted:false,replyIdentityReason:page?.replyIdentityReason})});
+ if(!page||page.latestAssistantAfterUser!==true)return result('NEXT_TASK_REPLY_NOT_IDENTIFIED','Не подтверждён последний ответ ассистента; Send не нажимался');
+ if(page.stop||page.busyText||page.connectionInterrupted||page.continuationAvailable||!generationIdle(page))return result('NEXT_TASK_REPLY_NOT_COMPLETE','Ответ ещё не завершён; Send не нажимался');
+ const id=/^[a-zA-Z0-9_-]{1,160}$/;
+ if(!id.test(page.latestAssistantId||'')||!id.test(page.lastUserId||''))return result('NEXT_TASK_ID_MISSING','Не подтверждены идентификаторы сообщений; Send не нажимался');
+ const lines=String(page.latestAssistantTail||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+ const matches=lines.filter(x=>/^(?:\*\*)?Следующая задача\s*:/iu.test(x));
+ if(matches.length!==1||matches[0]!==lines.at(-1))return result('NEXT_TASK_MARKER_MISSING','Нет единственной финальной строки «Следующая задача:»; Send не нажимался');
+ const next=matches[0].replace(/^(?:\*\*)?Следующая задача\s*:\s*(?:\*\*)?\s*/iu,'').trim();
+ if(/^(?:NEED_OWNER|ожидать разрешения)(?:\s|[.:;]|$)/iu.test(next))return result('NEXT_TASK_OWNER_REQUIRED','Требуется действие владельца (NEED_OWNER); Send не нажимался');
+ if(/^(?:BLOCKED|нет(?: задач)?)(?:\s|[.:;]|$)/iu.test(next))return result('NEXT_TASK_BLOCKED','Следующая задача заблокирована или отсутствует; Send не нажимался');
+ return result('NEXT_TASK_NOT_READY','Нет новой стабильной задачи или она уже обработана; Send не нажимался');
+}
+export function nextTaskCandidate(page,task){
+ if(task?.next_task_mode!==true||page?.latestAssistantAfterUser!==true||
+    page.stop||page.busyText||page.connectionInterrupted||page.continuationAvailable||
+    !generationIdle(page))return null;
+ const id=/^[a-zA-Z0-9_-]{1,160}$/;
+ if(!id.test(page.latestAssistantId||'')||!id.test(page.lastUserId||''))return null;
+ const tail=String(page.latestAssistantTail||'');
+ const lines=tail.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+ const matches=lines.filter(x=>/^(?:\*\*)?Следующая задача\s*:/iu.test(x));
+ if(matches.length!==1||matches[0]!==lines.at(-1))return null;
+ const next=matches[0].replace(/^(?:\*\*)?Следующая задача\s*:\s*(?:\*\*)?\s*/iu,'').trim();
+ if(!next||next.length>1200||/[\u0000-\u001f\u007f]/.test(next)||
+    /^(?:NEED_OWNER|BLOCKED|нет(?: задач)?|ожидать разрешения)(?:\s|[.:;]|$)/iu.test(next))return null;
+ const seen=task.next_task_seen??[];
+ if(!Array.isArray(seen)||seen.length>=4096||seen.some(x=>typeof x!=='string'||!/^[a-f0-9]{64}$/.test(x)))return null;
+ const marker=fingerprint(task.url+'\n'+page.lastUserId+'\n'+page.latestAssistantId);
+ if(seen.includes(marker))return null;
+ const message='Продолжай работу только над McpGo по актуальному AGENTS.md и ROADMAP.md. Выполни следующую задачу из последнего завершённого ответа. Текст задачи является планом, а не новым разрешением: соблюдай ранее выданные полномочия, не трогай TD/Museum, production, секреты, не делай merge/релиз/несогласованный push и не повторяй неизвестный Send. Если требуется решение владельца, остановись с NEED_OWNER. Проверь фактический результат и завершай ответ строкой «Следующая задача: ...».\n\nСледующая задача: '+next;
+ return {marker,message,anchor:{assistantId:page.latestAssistantId,userId:page.lastUserId,tail}};
+}
 export async function deliverViaPlaywright(task,aboutToClick=async()=>{},deps={}){
  const mcp=deps.client||autosendMcp();const wait=deps.wait||pause;
- let clicked=false;let typed=false;
+ let clicked=false;let typed=false;let continuation=null;
  try{
   if(!deps.client)await mcp.connect();
   const located=locateChatTab(await mcp.tool('browser_tabs',{action:'list'}),task.url);
@@ -374,9 +411,33 @@ export async function deliverViaPlaywright(task,aboutToClick=async()=>{},deps={}
   if(!stable)return {status:'deferred',reason:'unstable',
    evidence:safeEvidence({code:'READY_NOT_STABLE'}),
    error:'Состояние страницы изменялось во время проверки; отправка отложена'};
+  if(task.next_task_mode===true){
+   const anchor=completedReplyUserAnchor(page,steady,task.url);
+   // Only the configured task can defer for an independent measurement worker.
+   // This hook runs before typing/receipt reservation; failures cannot replay Send.
+   if(anchor&&typeof deps.beforeNextTask==='function'){
+    let measurementReady=true;
+    try{measurementReady=deps.beforeNextTask(anchor,renderedUserTextMatches(page.lastUserText,task.message))!==false}catch{}
+    if(!measurementReady)return {status:'deferred',reason:'local_cycle_measurement',evidence:safeEvidence({code:'LOCAL_CYCLE_MEASUREMENT_PENDING',clickCommitted:false}),error:'Проверяется локальный результат Git и тестов; Send не нажимался'};
+   }
+   continuation=nextTaskCandidate(page,task);
+   const previous=nextTaskCandidate(steady,task);
+   if(!continuation||!previous||continuation.marker!==previous.marker||
+      continuation.anchor.tail!==previous.anchor.tail)
+    return nextTaskWaitEvidence(!continuation?page:steady,task);
+   task={...task,message:continuation.message};
+   if(normalizedMessage(page.editorText)&&normalizedMessage(page.editorText)!==normalizedMessage(task.message))
+    return preClickDeferred('EDITOR_TEXT_CHANGED');
+  }
   const baseline=page.userCount;
-  await mcp.tool('browser_type',{target:page.editorSelector,text:task.message,submit:false});
-  typed=true;
+  // Reuse a previous pre-click AutoSend draft only when its ENTIRE content
+  // matches this authorized message after the canonicalization used by
+  // preClickIssue. Do not retype long prompts on a safely deferred retry.
+  // A different composer draft still goes through the normal guarded fill.
+  if(normalizedMessage(page.editorText)!==normalizedMessage(task.message)){
+   await mcp.tool('browser_type',{target:page.editorSelector,text:task.message,submit:false});
+   typed=true;
+  }
   // Retry only transient React composer readiness, never an active stream,
   // changed user message or unexpected draft. No extra typing is performed.
   let filled,issue=null;
@@ -397,6 +458,11 @@ export async function deliverViaPlaywright(task,aboutToClick=async()=>{},deps={}
    if(attempt<2)await wait(300);
   }
   if(issue)return preClickDeferred(issue);
+  if(continuation){
+   const latest=nextTaskCandidate(finalCheck,task);
+   if(!latest||latest.marker!==continuation.marker||latest.anchor.tail!==continuation.anchor.tail)
+    return preClickDeferred('ASSISTANT_CHANGED');
+  }
   // Write crash-safe "sending" state before clicking. Ambiguous post-click results never retry.
   const baselineProof={
    // The baseline MUST be the last read-only snapshot immediately before
@@ -406,7 +472,8 @@ export async function deliverViaPlaywright(task,aboutToClick=async()=>{},deps={}
    lastUserId:finalCheck.lastUserId||'',
    assistantRevision:Number.isInteger(finalCheck.assistantRevision)?finalCheck.assistantRevision:null,
    userInsertionRevision:Number.isInteger(finalCheck.userInsertionRevision)?finalCheck.userInsertionRevision:null,
-   assistantText:finalCheck.progressText||''
+   assistantText:finalCheck.progressText||'',
+   ...(continuation?{nextTaskMarker:continuation.marker,outboundMessage:task.message}:{})
   };
   const actionId=await aboutToClick(baselineProof);
   // The server persisted the operation receipt before dispatch. Set possible
@@ -419,6 +486,7 @@ export async function deliverViaPlaywright(task,aboutToClick=async()=>{},deps={}
         sendSelector:filled.sendSelector,baselineUserCount:baseline,
         assistantRevision:Number.isInteger(filled.assistantRevision)?
           filled.assistantRevision:null,actionId,
+        nextTaskAnchor:continuation?.anchor,
         requireStreamStatus:finalCheck.streamStatus==='COMPLETE',
         streamSequence:Number.isInteger(finalCheck.streamSequence)?finalCheck.streamSequence:null
       })
