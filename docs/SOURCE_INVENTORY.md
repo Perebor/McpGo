@@ -148,7 +148,7 @@
 | `autosend/preview-check.mjs` | 80 | `d0181e58cf7ef9e4` |
 | `autosend/reconciliation.mjs` | 166 | `0476f93271a06880` |
 | `autosend/schedule.mjs` | 146 | `04445c15bf9cea3d` |
-| `autosend/server.mjs` | 870 | `3f238124d5ebdd45` |
+| `autosend/server.mjs` | 894 | `91e958b93cfa4780` |
 | `autosend/simulated-browser.mjs` | 172 | `de94c11634d4d9c0` |
 | `autosend/smart-continuation.mjs` | 35 | `4bc9841d3367a1df` |
 | `autosend/smart-v2-browser.mjs` | 82 | `3701df89aa1b5d19` |
@@ -182,7 +182,7 @@
 | `autosend/tests/reconciliation.test.mjs` | 245 | `b57ff6f7eb74987d` |
 | `autosend/tests/schedule-modes.test.mjs` | 149 | `a0d7187385e8116a` |
 | `autosend/tests/server-handoff.test.mjs` | 139 | `fd036f8ede25bd9c` |
-| `autosend/tests/server-http.test.mjs` | 405 | `a1e521960c5e578a` |
+| `autosend/tests/server-http.test.mjs` | 543 | `09ddccdb1c425a65` |
 | `autosend/tests/simulator.test.mjs` | 246 | `5a291fd7b5cd6b07` |
 | `autosend/tests/stream-monitor.test.mjs` | 110 | `7ad1d8b006a19785` |
 | `autosend/tests/transition-journal.test.mjs` | 106 | `56ad90f80c747d30` |
@@ -259,11 +259,11 @@
 | `windows/app/onboarding.cjs` | 63 | `bc4191e562a54379` |
 | `windows/app/preload.cjs` | 34 | `4fcf1713f29fe030` |
 | `windows/app/project-view.js` | 106 | `8e1c3afca331ccc9` |
-| `windows/app/renderer.js` | 896 | `20d933702f3041a5` |
+| `windows/app/renderer.js` | 943 | `9f96f557f6d54a67` |
 | `windows/app/runtime.cjs` | 722 | `d0e46de4f973da8d` |
 | `windows/app/settings.cjs` | 129 | `b3872286f24021ff` |
 | `windows/app/skills.cjs` | 21 | `92cadd2cdc79f687` |
-| `windows/app/style.css` | 205 | `910cb9973fc6d627` |
+| `windows/app/style.css` | 208 | `8b9f14f88ceab528` |
 | `windows/app/update-handoff.cjs` | 155 | `5c8dd1b9f8fa0db2` |
 | `windows/app/update-mailbox.cjs` | 170 | `da227d0fc2a2e303` |
 | `windows/app/updates.cjs` | 87 | `2f002f3e87959bb7` |
@@ -273,8 +273,8 @@
 | `windows/app/upgrade-transaction.cjs` | 138 | `ed6c5fa5ae71784b` |
 | `windows/app/wizard-doctor.cjs` | 15 | `614b75f2736e97d0` |
 | `windows/onboarding_cli.py` | 141 | `3e79b6fab9296723` |
-| `windows/package-lock.json` | 3682 | `94f3eb160d4c6ca9` |
-| `windows/package.json` | 187 | `8bc5e47c4f49e677` |
+| `windows/package-lock.json` | 3682 | `8f3e48d73b465fe7` |
+| `windows/package.json` | 187 | `f0765e112558be94` |
 | `windows/prepare-runtime.py` | 106 | `2a4f75319f0ddac8` |
 | `windows/tests/autosend-browser-tristate.test.cjs` | 104 | `cc97fa368db01d16` |
 | `windows/tests/autosend-hotfix-regression.test.cjs` | 75 | `e88b019755fa8d78` |
@@ -311,6 +311,7 @@
 | `windows/tests/mcp12-usage-packaging.test.cjs` | 17 | `d5ef9b919f236fe5` |
 | `windows/tests/mcp12-verified-work-ui.test.cjs` | 24 | `79103aa900f5df08` |
 | `windows/tests/mcp13-project-view.test.cjs` | 174 | `c1d328123b5e9df1` |
+| `windows/tests/mcp14-autosend-edit.test.cjs` | 108 | `83ade5c0d7b689ea` |
 | `windows/tests/mcp36-browser-ledger-packaging.test.cjs` | 34 | `db0096167a907673` |
 | `windows/tests/mcp36-ci-runtime.test.cjs` | 25 | `fb6d339c4b6d7259` |
 | `windows/tests/native-integration.test.cjs` | 101 | `729ca71e70d621c5` |
@@ -322,7 +323,7 @@
 | `windows/tests/settings.test.cjs` | 122 | `fd68e57b4b0c2677` |
 | `windows/tests/skills.test.cjs` | 41 | `afb59e0397546192` |
 | `windows/tests/supervisor.test.cjs` | 91 | `23b086a9d6ad48c2` |
-| `windows/tests/ui-parity.test.cjs` | 156 | `8a6bd601e1b31940` |
+| `windows/tests/ui-parity.test.cjs` | 156 | `6a4d8222cb183937` |
 | `windows/tests/updates.test.cjs` | 73 | `5944c567cb741ed7` |
 | `windows/tools/mcp-events-lab.cjs` | 121 | `35fb28ef4c1052f3` |
 | `windows/tools/mcp-events-webhook-transport.cjs` | 62 | `bb2e6d9ff5c48ea9` |
@@ -332,6 +333,6 @@
 | `windows/tools/test-registered-nsis-handoff.cjs` | 231 | `ab7737e03786a84c` |
 | `windows/verify-build.py` | 121 | `3e5738edcfd068dc` |
 
-Всего файлов в выбранном source-only срезе: **325**.
+Всего файлов в выбранном source-only срезе: **326**.
 
 Важно: отсутствие файла в этом инвентаре не доказывает отсутствие выполняемого кода где-либо на диске. Исторические или генерируемые компоненты намеренно исключены; для публичного исходного архива требуется отдельный полный аудит tree.

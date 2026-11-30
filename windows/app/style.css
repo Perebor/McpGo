@@ -187,7 +187,10 @@ footer{color:var(--quiet);font-size:10.5px;line-height:1.5;padding-bottom:5px}
 .project-fact dd{color:var(--text);font-size:12px;line-height:1.5;margin:0;min-width:0;overflow-wrap:anywhere}
 .project-fact:first-child dd{color:var(--quiet);word-break:break-all}
 .project-main-actions{display:flex;flex-wrap:wrap;gap:8px;margin:0!important}
-.project-main-actions button{min-height:36px;font-size:12px}
+.project-main-actions button{min-height:36px;font-size:12px}.project-edit-form{display:grid;gap:12px;padding:14px;background:var(--inner);border:1px solid var(--stroke);border-radius:10px}
+.project-edit-form .group{display:flex;flex-direction:column;gap:7px}
+.project-edit-form textarea{min-height:120px}
+.project-edit-form small{color:var(--muted);font-size:11px;line-height:1.45}
 .project-main-actions .project-remove{color:#ffd2d4;border-color:#93515b;background:rgba(130,42,54,.16)}
 .project-main-actions button:focus-visible,.project-diagnostics summary:focus-visible{
  outline:2px solid var(--accent);outline-offset:3px

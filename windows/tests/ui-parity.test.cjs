@@ -114,7 +114,7 @@ test('in-flight tasks remain locked; paused and scheduled controls are unchanged
   assert.equal(ui.calls.length,0);
  }
  const paused=await renderAutoSendTask('paused');
- assert.deepEqual(Array.from(paused.buttons,b=>b.label),['Включить','Удалить','Проверить без отправки','Удалить принудительно']);
+ assert.deepEqual(Array.from(paused.buttons,b=>b.label),['Включить','Удалить','Изменить','Проверить без отправки','Удалить принудительно']);
  assert.equal(paused.calls.length,0);
  const scheduled=await renderAutoSendTask('scheduled',true);
  assert.deepEqual(Array.from(scheduled.buttons,b=>b.label),['Пауза','Проверить без отправки','Удалить принудительно']);

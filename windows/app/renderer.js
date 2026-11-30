@@ -528,6 +528,40 @@ function item(title,lines,buttons=[],offsetEditor=null,view=null){
  }
  return box;
 }
+function projectEditForm(task){
+ const form=element('form','');form.className='project-edit-form';
+ form.setAttribute('aria-label','Редактирование задания '+String(task.project_label||task.id));
+ const urlGroup=element('div','');urlGroup.className='group';
+ const urlId='edit-task-url-'+task.id;
+ const urlLabel=element('label','Ссылка на чат ChatGPT');urlLabel.htmlFor=urlId;
+ const url=element('input','');url.id=urlId;url.name='url';url.type='url';
+ url.required=true;url.maxLength=1000;url.autocomplete='off';url.value=String(task.url||'');
+ urlGroup.append(urlLabel,url);
+ const messageGroup=element('div','');messageGroup.className='group';
+ const messageId='edit-task-message-'+task.id;
+ const messageLabel=element('label','Текст задания');messageLabel.htmlFor=messageId;
+ const prompt=element('textarea','');prompt.id=messageId;prompt.name='message';
+ prompt.rows=6;prompt.maxLength=8000;prompt.required=true;
+ prompt.value=String(task.message||'');
+ messageGroup.append(messageLabel,prompt);
+ const hint=element('small','Сохранение не отправляет сообщение. Задание останется на паузе; после изменения подтвердите точную вкладку кнопкой «Проверить без отправки».');
+ const actions=element('div','');actions.className='actions';
+ const save=element('button','Сохранить изменения');save.type='submit';save.className='primary';
+ const cancel=element('button','Отмена');cancel.type='button';cancel.className='minor';
+ cancel.onclick=()=>{editingTaskId=null;void refreshTasks()};
+ actions.append(save,cancel);
+ form.append(urlGroup,messageGroup,hint,actions);
+ form.addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(!form.reportValidity())return;
+  save.disabled=true;cancel.disabled=true;
+  const result=await doTask('update',task.id,{url:url.value.trim(),message:prompt.value});
+  if(result?.task){editingTaskId=null;await refreshTasks()}
+  else{save.disabled=false;cancel.disabled=false}
+ });
+ return form;
+}
+
 function projectCard(title,lines,buttons,offsetEditor,view){
  const task=view.task;
  const summary=window.McpGoProjectView.presentProject(task,view.status);
@@ -576,11 +610,14 @@ function projectCard(title,lines,buttons,offsetEditor,view){
  }
  const preview=findButton('Проверить без отправки');
  if(preview)actions.append(createButton(preview));
+ const edit=findButton('Изменить');
+ if(edit)actions.append(createButton(edit));
  // Emergency control is ALWAYS present, including UNKNOWN and in-flight.
  const force=findButton('Удалить принудительно');
  if(force)actions.append(createButton(force));
  card.append(actions);
- const excluded=new Set([primary,preview,force].filter(Boolean));
+ if(view.editing===true)card.append(projectEditForm(task));
+ const excluded=new Set([primary,preview,force,edit].filter(Boolean));
  const extra=buttons.filter(button=>!excluded.has(button));
  const details=element('details','');
  details.className='project-diagnostics';
@@ -593,6 +630,7 @@ function projectCard(title,lines,buttons,offsetEditor,view){
 }
 const previewResults=new Map();
 const pendingFirstStarts=new Set();
+let editingTaskId=null;
 let taskRefreshRevision=0;
 async function doTask(action,id,extra={}){
  if(action==='preview'){
@@ -619,8 +657,9 @@ async function doTask(action,id,extra={}){
     action==='start_first'?(result.alreadyStarted?'Первый запуск уже запрошен. Повторная Send не ставится.':'Первый запуск поставлен в очередь после проверки вкладки. Это ещё не квитанция доставки.'):
     action==='force_remove'?(result.pending?'Задание скрыто; удаление завершится после текущей проверки. Возможная отправка не отменяется.':'Расписание принудительно удалено. Диагностика сохранена. Возможная отправка не отменяется.'):
     action==='confirm_received'?'Получение подтверждено. Расписание на паузе.':
-    action==='set_interval_offset'?'Смещение сохранено; расписание осталось на паузе.':'';
- }catch(e){$('autosend-feedback').textContent=e.message;message(e.message,true)}
+    action==='set_interval_offset'?'Смещение сохранено; расписание осталось на паузе.':action==='update'?'Изменения сохранены. Задание осталось на паузе; проверьте вкладку без отправки.':'';
+ return result;
+  }catch(e){$('autosend-feedback').textContent=e.message;message(e.message,true)}
  finally{if(action==='start_first')pendingFirstStarts.delete(id)}
 }
 function autosendTabHealth(status,task){
@@ -692,6 +731,14 @@ async function refreshTasks(){
      [{label:t.guided_first_run===true&&!t.first_cycle_started_at?'Запустить':'Включить',
        run:()=>doTask(t.guided_first_run===true&&!t.first_cycle_started_at?'start_first':'start',t.id)},
       {label:'Удалить',run:()=>{if(confirm('Удалить расписание?'))doTask('remove',t.id)}}];
+    const canEdit=t.status==='paused'&&t.enabled!==true&&!pending&&!t.manual_once&&
+     !t.smart_v2&&!t.smart_v2_pending_action&&!t.handoff_archived_at&&
+     !t.handoff_requires_owner_reconfigure&&!t.force_remove_requested_at&&
+     t.next_at==null&&status.busyTask!==true;
+    if(typeof editingTaskId!=='undefined'&&editingTaskId===t.id&&!canEdit)editingTaskId=null;
+    const editing=typeof editingTaskId!=='undefined'&&editingTaskId===t.id;
+    if(canEdit&&!editing)
+     buttons.push({label:'Изменить',run:()=>{editingTaskId=t.id;void refreshTasks()}});
     if(!pending&&!checked?.pending)buttons.push({label:'Проверить без отправки',run:()=>doTask('preview',t.id,{targetUrl:t.url})});
     // A first event-gated task cannot have a result before the first prompt.
     // The user must explicitly click; merely enabling the task never sends.
@@ -738,7 +785,7 @@ async function refreshTasks(){
      ' Это не разрешение на Send.':'',
     t.status==='unknown'?'Повторная отправка заблокирована. Подтвердите получение только после личной проверки чата.':'',
    ].filter(Boolean),buttons,offsetEditor,
-    {kind:'project',task:t,status,checked,open:expanded.has(t.id)}));
+    {kind:'project',task:t,status,checked,open:expanded.has(t.id),editing:editing}));
   }
   if(!tasks.length)list.append(item('Расписания отсутствуют',[]));
  }catch(e){if(revision===taskRefreshRevision){list.replaceChildren();list.append(item('Планировщик недоступен',[e.message]))}}

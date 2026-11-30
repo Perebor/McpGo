@@ -271,18 +271,42 @@ function operation(action,body){
    db.tasks.push(t);persist();return {task:t};
   }
   case 'update':{
-   const t=find(body.id);assertTaskMutable(t);
-   const updated=validateInput({...body,...(t.next_task_mode?{next_task_mode:true}:{})});
-   if(t.next_task_mode&&updated.url!==t.url)throw Error('NEXT_TASK_TARGET_IMMUTABLE');
-   if(t.smart_v2&&updated.next_task_mode)throw Error('NEXT_TASK_SMART_CONFLICT');
-   if(t.smart_v2){
-    const expectedSlug=t.smart_v2_project==='TD'?'td-astra6':'moi-muzei-istoriia';
-    if(!updated.url.includes(expectedSlug))throw Error('Smart V2: нельзя переместить расписание в другой проект.');
-    validateSmartConfiguration({...t,...updated});
+   const t=find(body.id);
+   assertTaskMutable(t);
+   const allowed=new Set(['action','id','url','message']);
+   if(Object.keys(body).some(key=>!allowed.has(key))||
+      (!Object.hasOwn(body,'url')&&!Object.hasOwn(body,'message')))
+    throw Error('Для редактирования доступны только ссылка на чат и текст задания.');
+   if(workerBusy||currentScheduledTaskId===t.id)
+    throw Error('AutoSend сейчас выполняет операцию. Дождитесь её завершения.');
+   if(t.enabled||t.status!=='paused'||t.manual_once||t.next_at!=null)
+    throw Error('Редактировать можно только выключенное задание на паузе. Сначала поставьте его на паузу.');
+   if(t.smart_v2===true||t.smart_v2_pending_action||t.handoff_requires_owner_reconfigure||t.force_remove_requested_at)
+    throw Error('Это задание ожидает отдельной процедуры Smart V2 или подтверждения переноса; обычное редактирование недоступно.');
+   const updated=validateInput({...t,...body,...(t.next_task_mode?{next_task_mode:true}:{})});
+   if(t.next_task_mode&&updated.next_task_mode!==true)
+    throw Error('Режим следующей задачи нельзя отключить при редактировании.');
+   const urlChanged=updated.url!==t.url;
+   if(urlChanged&&db.tasks.some(other=>other.id!==t.id&&sameChatGPTConversation(other.url,updated.url)))
+    throw Error('Для этого разговора уже есть другое задание. Откройте существующую карточку вместо создания дубля.');
+   const before={...t};
+   try{
+    Object.assign(t,updated);
+    t.schedule_revision=(t.schedule_revision||0)+1;
+    delete t.next_task_binding;
+    delete t.watchdog;
+    if(urlChanged)t.first_cycle_started_at=null;
+    pause(t);
+    t.manual_once=false;t.safe_retry_count=0;
+    t.last_error='Настройки изменены. Подтвердите точную вкладку кнопкой «Проверить без отправки».';
+    persist();
+   }catch(error){
+    for(const key of Object.keys(t))delete t[key];
+    Object.assign(t,before);
+    throw error;
    }
-   Object.assign(t,updated);approvedTabs.update(t.id,false);browserOnline=approvedTabs.size>0;t.schedule_revision=(t.schedule_revision||0)+1;
-   if(t.smart_v2){t.smart_v2_last_action=null;t.smart_v2_pending_action=null;}
-   delete t.watchdog;delete t.verification;pause(t);t.manual_once=false;t.safe_retry_count=0;t.last_error='';persist();return {task:t};
+   approvedTabs.update(t.id,false);browserOnline=approvedTabs.size>0;
+   return {task:t,paused:true,sendBlocked:true,requiresPreview:true,urlChanged};
   }
   case 'set_result_trigger':{
    const t=find(body.id);

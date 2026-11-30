@@ -403,3 +403,141 @@ test('MCP-03 HTTP transport check is owner-only, read-only and never approves a 
   assert.deepEqual(status.modelUsage.rows,[]);
  }finally{await shutdown(s)}
 });
+
+
+
+const NEXT_PROJECT='https://chatgpt.com/g/g-p-6b07bc2968b08191a642cfc67a8f9757-mcpgo/c/';
+function editableNextTask(overrides={}){
+ return {
+  id:'mcpgo-next-edit',url:NEXT_PROJECT+'6b0a72a1-9070-83ed-b5b3-45ad53195096',
+  message:'Старый текст задания',interval_seconds:60,interval_offset_seconds:null,
+  schedule_mode:'interval',next_task_mode:true,project_label:'McpGo',guided_first_run:true,
+  enabled:false,status:'paused',next_at:null,manual_once:false,safe_retry_count:0,
+  schedule_revision:4,slot_ledger:[{id:'verified-slot',state:'verified'}],
+  continuations_sent:3,delivery_count:13,last_success_at:'2026-11-29T04:11:19.000Z',
+  created_at:'2026-11-26T10:00:00.000Z',
+  next_task_binding:{version:1,task_id:'mcpgo-next-edit',
+   url:NEXT_PROJECT+'6b0a72a1-9070-83ed-b5b3-45ad53195096',
+   generation:'e7675a79-5d7a-4d36-afe3-80e50097d118'},
+  ...overrides
+ };
+}
+test('owner can edit a paused McpGo Next Task chat URL and prompt without recreating its history',async()=>{
+ const task=editableNextTask({first_cycle_started_at:'2026-11-29T04:00:00.000Z'});
+ const previousAttempt={id:'prior-verified-attempt',task_id:task.id,result:'verified',at:'2026-11-29T04:11:19.000Z'};
+ const instance=await startIsolated({version:1,tasks:[task],attempts:[previousAttempt]});
+ try{
+  const nextUrl=NEXT_PROJECT+'6b0bd15c-4438-83eb-9c38-e5c567491da0';
+  const response=await fetch(instance.base+'/api/tasks',{method:'POST',headers:instance.headers,
+   body:JSON.stringify({action:'update',id:task.id,url:nextUrl,message:'Новая задача:\nПродолжай работу и проверь результат.'})});
+  assert.equal(response.status,200,await response.text());
+  const result=await (await fetch(instance.base+'/api/status',{headers:instance.headers})).json();
+  const updated=result.tasks.find(t=>t.id===task.id);
+  assert.equal(updated.url,nextUrl);
+  assert.equal(updated.message,'Новая задача:\nПродолжай работу и проверь результат.');
+  assert.equal(updated.id,task.id);
+  assert.equal(updated.status,'paused');
+  assert.equal(updated.enabled,false);
+  assert.equal(updated.next_at,null);
+  assert.equal(updated.next_task_mode,true);
+  assert.equal(updated.interval_seconds,60);
+  assert.equal(updated.delivery_count,13);
+  assert.equal(updated.last_success_at,task.last_success_at);
+  assert.equal(updated.created_at,task.created_at);
+  assert.equal(updated.schedule_revision,5);
+  assert.equal(updated.next_task_binding,undefined);
+  assert.equal(updated.first_cycle_started_at,null);
+  assert.equal(updated.browserConfirmed,false);
+  assert.deepEqual(updated.slot_ledger,task.slot_ledger);
+  const disk=JSON.parse(await readFile(instance.stateFile,'utf8'));
+  assert.equal(disk.tasks[0].id,task.id);
+  assert.equal(disk.tasks[0].delivery_count,13);
+  assert.equal(disk.tasks[0].message,undefined,'prompt remains encrypted at rest');
+  assert.equal(disk.attempts.length,1,'editing must not create or erase delivery history');
+  assert.equal(disk.attempts[0].id,'prior-verified-attempt');
+  assert.equal(result.attempts.length,1);
+  assert.equal(result.attempts[0].id,'prior-verified-attempt');
+ }finally{await shutdown(instance)}
+});
+test('editing a message only preserves the current chat URL and still requires a fresh preview',async()=>{
+ const task=editableNextTask({first_cycle_started_at:'2026-11-29T04:00:00.000Z'});
+ const instance=await startIsolated({version:1,tasks:[task],attempts:[]});
+ try{
+  const response=await fetch(instance.base+'/api/tasks',{method:'POST',headers:instance.headers,
+   body:JSON.stringify({action:'update',id:task.id,message:'Исправленный текст задания'})});
+  assert.equal(response.status,200,await response.text());
+  const result=await (await fetch(instance.base+'/api/status',{headers:instance.headers})).json();
+  const updated=result.tasks[0];
+  assert.equal(updated.url,task.url);
+  assert.equal(updated.message,'Исправленный текст задания');
+  assert.equal(updated.next_task_mode,true);
+  assert.equal(updated.status,'paused');
+  assert.equal(updated.enabled,false);
+  assert.equal(updated.next_task_binding,undefined);
+  assert.equal(updated.first_cycle_started_at,task.first_cycle_started_at);
+  assert.equal(updated.delivery_count,13);
+ }finally{await shutdown(instance)}
+});
+test('editing is rejected while a task is enabled and does not pause or mutate it implicitly',async()=>{
+ const task=editableNextTask({enabled:true,status:'scheduled',next_at:new Date(Date.now()+60000).toISOString()});
+ const instance=await startIsolated({version:1,tasks:[task],attempts:[]});
+ try{
+  const response=await fetch(instance.base+'/api/tasks',{method:'POST',headers:instance.headers,
+   body:JSON.stringify({action:'update',id:task.id,url:task.url,message:'Не менять активное задание'})});
+  assert.equal(response.status,400);
+  const result=await (await fetch(instance.base+'/api/status',{headers:instance.headers})).json();
+  const current=result.tasks[0];
+  assert.equal(current.enabled,true);
+  assert.equal(current.status,'scheduled');
+  assert.equal(current.message,task.message);
+  assert.equal(current.delivery_count,13);
+ }finally{await shutdown(instance)}
+});
+test('editing cannot move a task to a conversation that already has another schedule',async()=>{
+ const task=editableNextTask();
+ const duplicate=editableNextTask({id:'another-task',url:NEXT_PROJECT+'6b0bd15c-4438-83eb-9c38-e5c567491da0',
+  message:'Другой график',next_task_binding:undefined,delivery_count:2});
+ const instance=await startIsolated({version:1,tasks:[task,duplicate],attempts:[]});
+ try{
+  const response=await fetch(instance.base+'/api/tasks',{method:'POST',headers:instance.headers,
+   body:JSON.stringify({action:'update',id:task.id,url:duplicate.url,message:'Новый текст'})});
+  assert.equal(response.status,400);
+  assert.match((await response.json()).error,/уже есть другое задание/i);
+  const result=await (await fetch(instance.base+'/api/status',{headers:instance.headers})).json();
+  assert.equal(result.tasks[0].url,task.url);
+  assert.equal(result.tasks[0].message,task.message);
+  assert.equal(result.tasks[1].url,duplicate.url);
+ }finally{await shutdown(instance)}
+});
+test('basic editor rejects Smart V2 and handoff-locked tasks',async()=>{
+ for(const overrides of [
+  {smart_v2:true,smart_v2_project:'TD',next_task_mode:false},
+  {handoff_requires_owner_reconfigure:true}
+ ]){
+  const task=editableNextTask(overrides);
+  const instance=await startIsolated({version:1,tasks:[task],attempts:[]});
+  try{
+   const before=JSON.parse(await readFile(instance.stateFile,'utf8'));
+   const response=await fetch(instance.base+'/api/tasks',{method:'POST',headers:instance.headers,
+    body:JSON.stringify({action:'update',id:task.id,message:'Не менять специальное задание'})});
+   assert.equal(response.status,400);
+   const after=JSON.parse(await readFile(instance.stateFile,'utf8'));
+   assert.deepEqual(after,before,'rejected edit must leave the saved task and receipts untouched');
+  }finally{await shutdown(instance)}
+ }
+});test('editing rejects invalid chat URLs and empty prompts without mutating the saved task',async()=>{
+ const task=editableNextTask();
+ const instance=await startIsolated({version:1,tasks:[task],attempts:[]});
+ try{
+  for(const patch of [{url:'https://example.com/c/00000000-0000-4000-8000-000000000001'},
+                      {url:task.url,message:'   '} ]){
+   const response=await fetch(instance.base+'/api/tasks',{method:'POST',headers:instance.headers,
+    body:JSON.stringify({action:'update',id:task.id,...patch})});
+   assert.equal(response.status,400);
+  }
+  const result=await (await fetch(instance.base+'/api/status',{headers:instance.headers})).json();
+  assert.equal(result.tasks[0].url,task.url);
+  assert.equal(result.tasks[0].message,task.message);
+  assert.equal(result.tasks[0].delivery_count,13);
+ }finally{await shutdown(instance)}
+});
