@@ -83,7 +83,7 @@
 | `playwright/mcp-modern-protocol.mjs` | 93 | `9afbf8fd2d21d8d6` |
 | `playwright/mcp-response.mjs` | 66 | `681c2d0615cf19ce` |
 | `playwright/page-inspection.mjs` | 92 | `ccb6ecc2d58fb689` |
-| `playwright/patch-playwright.mjs` | 175 | `cadf2d9d0984d575` |
+| `playwright/patch-playwright.mjs` | 212 | `4e15515e8abd435e` |
 | `playwright/portable-agent-tabs.mjs` | 65 | `97d618f41e679e95` |
 | `playwright/portable-tab-identity.mjs` | 90 | `006fd29303df9518` |
 | `playwright/probe.mjs` | 90 | `da98d037e8895841` |
@@ -118,6 +118,7 @@
 | `playwright/tests/page-inspection.test.mjs` | 29 | `3dc8d0863a3f6116` |
 | `playwright/tests/portable-tab-identity.test.mjs` | 42 | `91750e2d24731a10` |
 | `playwright/tests/private-probe-mode.test.mjs` | 76 | `c444ac6f1228ede8` |
+| `playwright/tests/request-dispatcher-retention.test.mjs` | 51 | `67b6d5c37d573f1e` |
 | `playwright/tests/session-recovery.test.mjs` | 144 | `64eee54c47a09cca` |
 | `playwright/tests/tab-lease-manager.test.mjs` | 31 | `38bfc0997c631755` |
 | `playwright/tests/tool-profiles.test.mjs` | 19 | `b1f031b2ccb9fc83` |
@@ -249,7 +250,7 @@
 | `tools/sync_readme.py` | 23 | `fa026188f89f64b8` |
 | `windows/HOTFIX_RELEASE_MANIFEST.json` | 31 | `1adb63a379b54aa1` |
 | `windows/README.md` | 201 | `201d803ed0127919` |
-| `windows/app/browser-service.cjs` | 342 | `45d1e21c3fbb7ee9` |
+| `windows/app/browser-service.cjs` | 342 | `63646db7c4e697ba` |
 | `windows/app/diagnostics.cjs` | 62 | `ec98a56cb0c099c8` |
 | `windows/app/health-contract.cjs` | 204 | `d0900646ecd47af4` |
 | `windows/app/index.html` | 118 | `b422151d716cf3ff` |
@@ -279,7 +280,7 @@
 | `windows/tests/autosend-hotfix-regression.test.cjs` | 75 | `e88b019755fa8d78` |
 | `windows/tests/browser-agent-parity.test.cjs` | 43 | `70fa9359ce43c8fa` |
 | `windows/tests/browser-compat.test.cjs` | 23 | `1b55c2f4f5cb86b0` |
-| `windows/tests/browser-service-continuity.test.cjs` | 130 | `fcd4a690b891df54` |
+| `windows/tests/browser-service-continuity.test.cjs` | 131 | `ebb1c8cc139bad7e` |
 | `windows/tests/diagnostics.test.cjs` | 41 | `067b0b874c1ae6cc` |
 | `windows/tests/fixtures/mcp13-mock-preload.js` | 59 | `ce048bba9c92ae0e` |
 | `windows/tests/fixtures/mcp13-ui-server.cjs` | 31 | `39b61ff53f6a056c` |
@@ -331,6 +332,6 @@
 | `windows/tools/test-registered-nsis-handoff.cjs` | 231 | `ab7737e03786a84c` |
 | `windows/verify-build.py` | 121 | `3e5738edcfd068dc` |
 
-Всего файлов в выбранном source-only срезе: **324**.
+Всего файлов в выбранном source-only срезе: **325**.
 
 Важно: отсутствие файла в этом инвентаре не доказывает отсутствие выполняемого кода где-либо на диске. Исторические или генерируемые компоненты намеренно исключены; для публичного исходного архива требуется отдельный полный аудит tree.

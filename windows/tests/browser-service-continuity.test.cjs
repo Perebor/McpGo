@@ -21,7 +21,7 @@ function fixture(t){
  // Real executable copied into the independent runtime; no real browser.
  fs.copyFileSync(process.execPath,path.join(nodeDir,process.platform==='win32'?'node.exe':'node'));
  if(process.platform!=='win32')fs.chmodSync(path.join(nodeDir,'node'),0o700);
- const backend="const http=require('node:http');const a=process.argv;const p=Number(a[a.indexOf('--port')+1]);http.createServer((q,r)=>r.end(JSON.stringify({pid:process.pid}))).listen(p,'127.0.0.1');";
+ const backend="const http=require('node:http');const a=process.argv;const p=Number(a[a.indexOf('--port')+1]);http.createServer((q,r)=>r.end(JSON.stringify({pid:process.pid,requestGc:process.env.MCPGO_REQUEST_DISPATCHER_GC===String(1)}))).listen(p,'127.0.0.1');";
  fs.writeFileSync(cli,backend);
  const f={root,install,profile,cli,backend};
  t.after(async()=>{if(f.cleanup)await f.cleanup();fs.rmSync(root,{recursive:true,force:true});});
@@ -61,6 +61,7 @@ test('independent host reattaches across controller exit and install replacement
  const [exit]=await once(controller,'close');assert.equal(exit,0,errors);
  const before=JSON.parse(output.trim());assert.equal(before.state,'READY');
  const readBackend=async()=>await (await fetch('http://127.0.0.1:'+p)).json();
+ assert.equal((await readBackend()).requestGc,true);
  assert.equal((await readBackend()).pid,before.pid);
  const bundle=stageBrowserBundle({resourceRoot:f.install,userData:f.profile});
  fs.rmSync(f.install,{recursive:true,force:true});

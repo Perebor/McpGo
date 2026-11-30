@@ -150,6 +150,36 @@ const historyPatches=[
  ['Return all network requests since the beginning of the session, not just since the last navigation. Defaults to false.',
   'Return retained network requests from earlier navigations as well, not just since the last navigation. History is bounded. Defaults to false.']
 ];
+// Scope additional reclamation to the Windows McpGo backend and one page.
+// Preserve Playwright's existing global bucket GC and active protocol objects.
+const dispatcherPatches=[
+ [`      maybeDisposeStaleDispatchers(gcBucket) {`,`      mcpgoPruneCompletedPageRequests(pageDispatcher) {
+        if (process.env.MCPGO_REQUEST_DISPATCHER_GC !== "1" || !pageDispatcher || pageDispatcher._disposed || pageDispatcher._dispatchers.size <= 1152)
+          return;
+        const requests = [...pageDispatcher._dispatchers.values()].filter(d => d._type === "Request");
+        if (requests.length <= 1152)
+          return;
+        const active = new Set([...this._activeProgressControllers.values()].map(e => e.controller?.metadata?.objectId));
+        const protectedTree = d => active.has(d._guid) || (d._type === "Route" && !d._handled) || [...d._dispatchers.values()].some(protectedTree);
+        for (const d of requests.slice(0, -1024)) {
+          if (d._disposed || protectedTree(d))
+            continue;
+          const r = d._object;
+          const response = r._existingResponse();
+          if (!(r._responseEndTiming >= 0 || r.failure()) || r.redirectedFrom() || r._redirectedTo || r.isNavigationRequest() || (response && response.status() >= 300 && response.status() < 400))
+            continue;
+          d._dispose("gc");
+        }
+      }
+      maybeDisposeStaleDispatchers(gcBucket) {`],
+ [`        this._browserContextDispatcher = scope;
+        ResponseDispatcher.fromNullable(scope, request2._existingResponse());
+      }`,`        this._browserContextDispatcher = scope;
+        ResponseDispatcher.fromNullable(scope, request2._existingResponse());
+        this.connection.mcpgoPruneCompletedPageRequests(pageDispatcher);
+      }`]
+];
+
 export function patchSource(source) {
   let next=source;
   if (next.split(boundedPatched).length!==2) {
@@ -161,6 +191,13 @@ export function patchSource(source) {
   for(const [before,after] of historyPatches) {
     if(next.split(after).length===2)continue;
     if(next.split(before).length!==2)throw Error("Unsupported Playwright bundle: diagnostic history signature changed");
+    next=next.replace(before,after);
+  }
+  if(next.includes('      mcpgoPruneCompletedPageRequests(pageDispatcher) {') && next.split(dispatcherPatches[0][1]).length!==2)
+    throw Error("Unsupported Playwright bundle: request dispatcher signature changed");
+  for(const [before,after] of dispatcherPatches) {
+    if(next.split(after).length===2)continue;
+    if(next.split(before).length!==2)throw Error("Unsupported Playwright bundle: request dispatcher signature changed");
     next=next.replace(before,after);
   }
   return {source:next,modified:next!==source};

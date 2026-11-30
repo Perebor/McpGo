@@ -322,7 +322,7 @@ async function runHost(){
  if(stopping)return;
  publishGeneration(config,generation,0,0);
  const cli=path.join(__dirname,...CLI.split('/'));
- const env={...baseEnvironment(),...config.environment,PLAYWRIGHT_MCP_EXTENSION_TOKEN:config.token,PLAYWRIGHT_MCP_REJECT_UNSAFE:'1'};
+ const env={...baseEnvironment(),...config.environment,PLAYWRIGHT_MCP_EXTENSION_TOKEN:config.token,PLAYWRIGHT_MCP_REJECT_UNSAFE:'1',MCPGO_REQUEST_DISPATCHER_GC:'1'};
  child=spawn(path.join(__dirname,'node',NODE),[cli,...config.args],{cwd:path.dirname(cli),env,windowsHide:true,stdio:'ignore'});
  child.once('error',()=>{child=null;shutdown();});child.once('exit',()=>{state='STOPPING';stopping=true;finish();});
  await once(child,'spawn');
