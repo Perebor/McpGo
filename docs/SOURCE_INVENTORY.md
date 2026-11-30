@@ -264,7 +264,7 @@
 | `windows/app/settings.cjs` | 129 | `b3872286f24021ff` |
 | `windows/app/skills.cjs` | 21 | `92cadd2cdc79f687` |
 | `windows/app/style.css` | 205 | `910cb9973fc6d627` |
-| `windows/app/update-handoff.cjs` | 128 | `813d3dd5af733020` |
+| `windows/app/update-handoff.cjs` | 155 | `5c8dd1b9f8fa0db2` |
 | `windows/app/update-mailbox.cjs` | 139 | `3f70c0942e5179f5` |
 | `windows/app/updates.cjs` | 87 | `2f002f3e87959bb7` |
 | `windows/app/upgrade-orchestrator.cjs` | 235 | `a8f7a8a3836c769b` |
@@ -273,8 +273,8 @@
 | `windows/app/upgrade-transaction.cjs` | 138 | `ed6c5fa5ae71784b` |
 | `windows/app/wizard-doctor.cjs` | 15 | `614b75f2736e97d0` |
 | `windows/onboarding_cli.py` | 141 | `3e79b6fab9296723` |
-| `windows/package-lock.json` | 3682 | `619d20fd1ec25032` |
-| `windows/package.json` | 187 | `52240506b6847ecd` |
+| `windows/package-lock.json` | 3682 | `11172c2d53185cbb` |
+| `windows/package.json` | 187 | `0c0e75485b743c92` |
 | `windows/prepare-runtime.py` | 106 | `2a4f75319f0ddac8` |
 | `windows/tests/autosend-browser-tristate.test.cjs` | 104 | `cc97fa368db01d16` |
 | `windows/tests/autosend-hotfix-regression.test.cjs` | 75 | `e88b019755fa8d78` |
@@ -295,7 +295,7 @@
 | `windows/tests/mcp06-persistent-restart-budget.test.cjs` | 105 | `42dc9877c40d4b46` |
 | `windows/tests/mcp07-maintenance-services.test.cjs` | 82 | `0eace3c7eab4f5fd` |
 | `windows/tests/mcp07-maintenance-transaction.test.cjs` | 93 | `7bcfba6ff2ae3b0f` |
-| `windows/tests/mcp07-native-handoff.test.cjs` | 159 | `8ec678fdabea7c75` |
+| `windows/tests/mcp07-native-handoff.test.cjs` | 221 | `fe9e3bb69667f37c` |
 | `windows/tests/mcp07-nsis-fixture-config.test.cjs` | 32 | `b51b094cfa3d51f5` |
 | `windows/tests/mcp07-nsis-handoff-integration.test.cjs` | 138 | `938d591b26c63ddb` |
 | `windows/tests/mcp07-production-adapter.test.cjs` | 68 | `fda0cce851f11b7d` |

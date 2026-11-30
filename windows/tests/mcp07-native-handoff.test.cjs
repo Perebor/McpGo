@@ -157,3 +157,65 @@ test('native coordinator rejects controller replacement after HELD without queue
  let claims=0;const next=startUpdateMailbox({profile:f.profile,handle:async()=>{claims++},intervalMs:10});t.after(()=>next.close());
  await assert.rejects(client.exit(),/CONTROLLER_CHANGED/);assert.equal(claims,0);assert.equal(f.state.quitCalls,0);
 });
+
+
+test('transient EXIT receipt rename failure retries publication, never the hold or quit',async t=>{
+ const f=fixture(t),key=id();await f.controller.handle(request(key));
+ const file=path.join(f.profile,'UpgradeHandoff',key+'.json'),rename=fs.renameSync;let calls=0;
+ t.mock.method(fs,'renameSync',(from,to)=>{
+  if(to===file&&JSON.parse(fs.readFileSync(from,'utf8')).status==='EXIT_REQUESTED'&&++calls<=2)
+   throw Object.assign(Error('fixture sharing violation'),{code:'EPERM'});
+  return rename(from,to);
+ });
+ const r=await f.controller.handle(request(key,'exit'));
+ assert.equal(r.status,'EXIT_REQUESTED');assert.equal(f.read(key).status,'EXIT_REQUESTED');
+ assert.equal(calls,3);assert.equal(f.state.holdCalls,1);assert.equal(f.state.quitCalls,1);
+ assert.equal((await f.controller.handle(request(key,'exit'))).status,'EXIT_REQUESTED');assert.equal(f.state.quitCalls,1);
+});
+test('permanent receipt failure is bounded and fail-closed, preserving staged evidence',async t=>{
+ const f=fixture(t),key=id();await f.controller.handle(request(key));
+ const file=path.join(f.profile,'UpgradeHandoff',key+'.json'),rename=fs.renameSync;let calls=0;
+ t.mock.method(fs,'renameSync',(from,to)=>{if(to===file){calls++;throw Object.assign(Error('fixture lock'),{code:'EBUSY'})}return rename(from,to)});
+ const r=await f.controller.handle(request(key,'exit'));assert.equal(r.status,'BLOCKED');
+ assert.equal(calls,5);assert.equal(f.read(key).status,'HELD');assert.equal(f.state.quitCalls,0);
+ assert.equal((await f.controller.handle(request(key,'exit'))).status,'BLOCKED');assert.equal(calls,5);
+ assert.equal(fs.readdirSync(path.dirname(file)).filter(x=>x.startsWith(key+'.json.')&&x.endsWith('.tmp')).length,1);
+});
+test('changed destination or uncertain rename effect is never overwritten or retried',async t=>{
+ for(const applied of [false,true]){
+  const f=fixture(t),key=id();await f.controller.handle(request(key));
+  const file=path.join(f.profile,'UpgradeHandoff',key+'.json'),rename=fs.renameSync;let calls=0;
+  const mock=t.mock.method(fs,'renameSync',(from,to)=>{
+   if(to!==file)return rename(from,to);calls++;
+   if(applied)rename(from,to);else fs.writeFileSync(to,JSON.stringify({...f.read(key),reason:'FIXTURE_CONFLICT'}));
+   throw Object.assign(Error('fixture uncertain outcome'),{code:'EPERM'});
+  });
+  const r=await f.controller.handle(request(key,'exit'));assert.equal(r.status,'BLOCKED');assert.equal(calls,1);assert.equal(f.state.quitCalls,0);
+  assert.equal(f.read(key).reason,applied?'VERIFY_CONTROLLER_EXIT_EXTERNALLY':'FIXTURE_CONFLICT');mock.mock.restore();
+ }
+});
+
+
+test('actual Windows delete-sharing lock releases EXIT publication without repeating quit',{skip:process.platform!=='win32',timeout:15000},async t=>{
+ const {spawn}=require('node:child_process'),{once}=require('node:events');
+ const {setTimeout:delay}=require('node:timers/promises');
+ let child,done,release;
+ t.after(async()=>{if(child&&child.exitCode===null){if(release)fs.writeFileSync(release,'release');await Promise.race([done,delay(1000)]);if(child.exitCode===null){child.kill();await done}}});
+ const f=fixture(t),key=id();await f.controller.handle(request(key));
+ const file=path.join(f.profile,'UpgradeHandoff',key+'.json'),ready=path.join(f.profile,'lock-ready');release=path.join(f.profile,'lock-release');
+ const script="$ErrorActionPreference='Stop';$f=[IO.File]::Open($env:FIXTURE_RECEIPT,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite);try{[IO.File]::WriteAllText($env:FIXTURE_READY,'ready');$end=[DateTime]::UtcNow.AddSeconds(5);while(-not [IO.File]::Exists($env:FIXTURE_RELEASE) -and [DateTime]::UtcNow -lt $end){Start-Sleep -Milliseconds 5}}finally{$f.Dispose()}";
+ const exe=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+ child=spawn(exe,['-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',script],{env:{...process.env,FIXTURE_RECEIPT:file,FIXTURE_READY:ready,FIXTURE_RELEASE:release},windowsHide:true,stdio:'ignore'});
+ done=once(child,'close');
+ for(let i=0;i<200&&!fs.existsSync(ready);i++)await delay(20);
+ assert.ok(fs.existsSync(ready),'native file lock ready');
+ const rename=fs.renameSync;let violations=0;
+ t.mock.method(fs,'renameSync',(from,to)=>{
+  try{return rename(from,to)}
+  catch(e){if(to===file&&['EPERM','EACCES','EBUSY'].includes(e.code)){violations++;fs.writeFileSync(release,'release')}throw e}
+ });
+ const r=await f.controller.handle(request(key,'exit'));
+ assert.ok(violations>=1,'real Windows sharing violation observed');
+ assert.equal(r.status,'EXIT_REQUESTED');assert.equal(f.read(key).status,'EXIT_REQUESTED');
+ assert.equal(f.state.holdCalls,1);assert.equal(f.state.quitCalls,1);assert.equal((await done)[0],0);
+});

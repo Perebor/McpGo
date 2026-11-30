@@ -18,6 +18,31 @@ function parseHandoffArgs(args){
  if(!result)throw Error('INVALID_UPDATE_HANDOFF_ARGUMENTS');
  return result;
 }
+// Windows readers can briefly deny delete-sharing on an existing receipt.
+// Retry only publication of the exact staged bytes, never the handoff itself.
+// Synchronous bounded wait keeps the controller's single-writer section intact.
+const RECEIPT_RETRY_MS=[10,20,40,80];
+function receiptBytes(file){
+ const s=fs.lstatSync(file);
+ if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size>4096)throw Error('RECEIPT_UNTRUSTED');
+ return {dev:s.dev,ino:s.ino,bytes:fs.readFileSync(file)};
+}
+function sameReceipt(file,expected){
+ try{const actual=receiptBytes(file);return actual.dev===expected.dev&&actual.ino===expected.ino&&actual.bytes.equals(expected.bytes)}
+ catch{return false}
+}
+function publishReceipt(staged,target,previous){
+ const payload=receiptBytes(staged);
+ for(let attempt=0;;attempt++){
+  if(!sameReceipt(staged,payload)||!sameReceipt(target,previous))throw Error('RECEIPT_PUBLICATION_CONFLICT');
+  try{fs.renameSync(staged,target);return}
+  catch(e){
+   if(!['EPERM','EACCES','EBUSY'].includes(e.code)||attempt>=RECEIPT_RETRY_MS.length)throw e;
+   if(!sameReceipt(staged,payload)||!sameReceipt(target,previous))throw Error('RECEIPT_PUBLICATION_UNCERTAIN');
+   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,RECEIPT_RETRY_MS[attempt]);
+  }
+ }
+}
 function createUpdateHandoff({profile,preflight,fingerprint,hold,confirmHeld,requestQuit,now=Date.now}){
  let active=null,busy=false;
  const instance=crypto.randomUUID();
@@ -42,10 +67,11 @@ function createUpdateHandoff({profile,preflight,fingerprint,hold,confirmHeld,req
  function write(key,status,reason,leaseUntil=null,initial=false){
   const f=file(key);
   const r={version:1,requestId:key,controller:instance,status,reason,leaseUntil,time:new Date(now()).toISOString(),canInstall:false};
+  const previous=initial?null:receiptBytes(f);
   const dest=initial?f:f+'.'+crypto.randomUUID()+'.tmp';
   const fd=fs.openSync(dest,'wx',0o600);
   try{fs.writeFileSync(fd,JSON.stringify(r)+'\n');fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
-  if(!initial)fs.renameSync(dest,f);
+  if(!initial)publishReceipt(dest,f,previous);
   return r;
  }
  const rejected=(status,reason)=>({status,reason,canInstall:false});
@@ -103,8 +129,9 @@ function createUpdateHandoff({profile,preflight,fingerprint,hold,confirmHeld,req
      return write(key,'BLOCKED','EXIT_PREFLIGHT_CHANGED');
     }
     // Durable exit intent before quit. Never infer process exit or install safety.
-    const intent=write(key,'EXIT_REQUESTED','VERIFY_CONTROLLER_EXIT_EXTERNALLY',active.proof.leaseUntil);
+    const leaseUntil=active.proof.leaseUntil;
     active={key,uncertain:true};
+    const intent=write(key,'EXIT_REQUESTED','VERIFY_CONTROLLER_EXIT_EXTERNALLY',leaseUntil);
     try{requestQuit()}catch{return rejected('UNKNOWN','EXIT_INTENT_RECORDED')}
     return intent;
    }catch{return rejected(req.phase==='exit'?'BLOCKED':'UNKNOWN','HANDOFF_RECEIPT_UNAVAILABLE')}
