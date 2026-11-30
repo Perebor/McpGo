@@ -42,23 +42,25 @@ test('real AutoSend and Browser Proxy refuse new operations under shared mainten
  assert.equal(a.exitCode,null);assert.equal(b.exitCode,null);
  fce.release();assert.notEqual((await post(auto+'/api/tasks',{action:'probe_extension'},auth())).status,503);
 });
-test('Terminal fence blocks new MCP requests while durable detached jobs remain visible',{timeout:50000,skip:process.platform!=='win32'},async t=>{
+test('Terminal fence blocks new MCP requests while durable detached jobs remain visible',{timeout:90000,skip:process.platform!=='win32'},async t=>{
  const f=setup(t),p=await port(),config=path.join(f.root,'config.json'),route='exec/'+crypto.randomBytes(32).toString('hex');
  fs.writeFileSync(config,JSON.stringify({mcpPath:route}));
  f.child(process.execPath,[path.join(source,'terminal','stateless_server.js')],{MCPGO_ONESHOT_PORT:String(p),MCPGO_ONESHOT_CONFIG:config,
   MCPGO_JOB_ROOT:path.join(f.root,'jobs'),MCPGO_TERMINAL_CONFIG:path.join(f.root,'interactive.json'),MCPGO_ENABLE_FILES:'0'});
  const base='http://127.0.0.1:'+p,health=async()=>await (await fetch(base+'/health')).json();
  await wait(health);
- const request={jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'job_start',arguments:{command:'Start-Sleep -Seconds 2; Write-Output FIXTURE_DONE',cwd:f.root,timeout_ms:10000,request_id:'fixture-maintenance-'+crypto.randomUUID()}}};
+ // Explicit fixture barrier: the child cannot finish before the fence checks.
+ // PowerShell launch latency is not the behavior under test.
+ const command="$deadline=[DateTime]::UtcNow.AddSeconds(40); while(-not (Test-Path -LiteralPath 'fixture-release.flag')) { if([DateTime]::UtcNow -ge $deadline){throw 'FIXTURE_RELEASE_TIMEOUT'}; Start-Sleep -Milliseconds 50 }; Write-Output FIXTURE_DONE";
+ const request={jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'job_start',arguments:{command,cwd:f.root,timeout_ms:60000,request_id:'fixture-maintenance-'+crypto.randomUUID()}}};
  const started=await post(base+'/'+route,request);assert.equal(started.status,200);const body=await started.json();assert.equal(body.result?.isError,undefined);
  const receipt=JSON.parse(body.result.content[0].text);assert.ok(receipt.job_id);
  const fence=f.gate.acquire(crypto.randomUUID());
  assert.equal((await health()).durable_jobs_idle,false);
  assert.equal((await post(base+'/'+route,{...request,id:2})).status,503);
  assert.equal(fence.drained(),true,'HTTP claim drained, detached job still active');
- // Detached PowerShell startup and its bounded execution can exceed the generic
- // six-second health poll on a loaded Windows runner. Do not waive completion.
- const deadline=Date.now()+30000;
+ fs.writeFileSync(path.join(f.root,'fixture-release.flag'),'release',{flag:'wx'});
+ const deadline=Date.now()+65000;
  let last=null;
  do{
   last=await health();
@@ -74,7 +76,12 @@ test('Terminal fence blocks new MCP requests while durable detached jobs remain 
  }
  fence.release();
  const status=await post(base+'/'+route,{jsonrpc:'2.0',id:3,method:'tools/call',params:{name:'job_status',arguments:{job_id:receipt.job_id}}});
- const end=JSON.parse((await status.json()).result.content[0].text);assert.equal(end.state,'exited');assert.equal(end.exit_code,0);
+ const end=JSON.parse((await status.json()).result.content[0].text);
+ const folder=path.join(f.root,'jobs',receipt.job_id),done=JSON.parse(fs.readFileSync(path.join(folder,'result.json'),'utf8'));
+ const evidence=JSON.stringify({state:end.state,exit_code:end.exit_code,timed_out:end.timed_out,spawn_error:!!end.spawn_error,duration_ms:end.duration_ms,receipt_state:done.state,receipt_exit:done.exit_code,receipt_timed_out:done.timed_out});
+ assert.equal(end.state,'exited',evidence);assert.equal(end.timed_out,false,evidence);assert.equal(end.exit_code,0,evidence);
+ assert.equal(done.job_id,receipt.job_id);assert.equal(done.state,'exited',evidence);assert.equal(done.timed_out,false,evidence);assert.equal(done.exit_code,0,evidence);
+ assert.equal(fs.readFileSync(path.join(folder,'stdout.log'),'utf8').trim(),'FIXTURE_DONE');
 });
 const python=process.env.MCPGO_TEST_PYTHON_EXE;
 test('Python Messaging obeys the same Node-owned fence across processes',{timeout:15000,skip:!python},async t=>{

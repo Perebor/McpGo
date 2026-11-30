@@ -294,7 +294,7 @@
 | `windows/tests/mcp06-health-ui.test.cjs` | 38 | `333abe27e83df0f5` |
 | `windows/tests/mcp06-persistent-restart-budget.test.cjs` | 105 | `42dc9877c40d4b46` |
 | `windows/tests/mcp07-job-publication.test.cjs` | 36 | `fd4f6e90209d3c6d` |
-| `windows/tests/mcp07-maintenance-services.test.cjs` | 97 | `968868a143030d97` |
+| `windows/tests/mcp07-maintenance-services.test.cjs` | 104 | `b7033963ea6b53b5` |
 | `windows/tests/mcp07-maintenance-transaction.test.cjs` | 93 | `7bcfba6ff2ae3b0f` |
 | `windows/tests/mcp07-native-handoff.test.cjs` | 311 | `dd5d24891f3d81ed` |
 | `windows/tests/mcp07-nsis-fixture-config.test.cjs` | 32 | `b51b094cfa3d51f5` |
