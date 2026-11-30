@@ -131,15 +131,15 @@
 | `autosend/browser-health.mjs` | 25 | `835b8994d24301ab` |
 | `autosend/busy-retry.mjs` | 35 | `4cb664f5eae4ebfe` |
 | `autosend/chat-handoff.mjs` | 148 | `58b8233388e8cd56` |
-| `autosend/chat-state.mjs` | 116 | `29f4b74ee43006ac` |
+| `autosend/chat-state.mjs` | 120 | `3b5429c62ad65af2` |
 | `autosend/conversation-fsm.mjs` | 87 | `d5fda61b6cf3d7fb` |
 | `autosend/core.mjs` | 316 | `e794954bbdeb9243` |
-| `autosend/delivery.mjs` | 608 | `f987c9d660c56568` |
+| `autosend/delivery.mjs` | 608 | `43e482a51329d962` |
 | `autosend/extension-diagnostic.mjs` | 18 | `02bb6b18401b7f62` |
 | `autosend/force-remove.mjs` | 60 | `634160d46589fcb8` |
 | `autosend/github-ci-evidence.mjs` | 137 | `d48f96bd93609337` |
 | `autosend/github-work-adapter.mjs` | 152 | `48db0038c4c64409` |
-| `autosend/guarded-send.mjs` | 196 | `bb23cae344db5775` |
+| `autosend/guarded-send.mjs` | 200 | `7eb903245c4c7c72` |
 | `autosend/handoff-coordinator.mjs` | 223 | `d2f0d093ff6f0bd6` |
 | `autosend/local-cycle-automation.mjs` | 128 | `089ece6cc0fceeff` |
 | `autosend/local-cycle-ledger.mjs` | 176 | `fbfaec32629cb834` |
@@ -174,7 +174,7 @@
 | `autosend/tests/mcp03-generation-race.test.mjs` | 115 | `a880b7a2bab21a65` |
 | `autosend/tests/mcp03-recovery.test.mjs` | 188 | `32d1995ff45decdc` |
 | `autosend/tests/model-use-ledger.test.mjs` | 96 | `93af96468d863f3c` |
-| `autosend/tests/modern-reply.test.mjs` | 62 | `f60084c22fab412c` |
+| `autosend/tests/modern-reply.test.mjs` | 90 | `bfcf658284a6093d` |
 | `autosend/tests/mutation-guard.test.mjs` | 91 | `9b68f7ac3bebd87d` |
 | `autosend/tests/next-task.test.mjs` | 145 | `b2432769c7928061` |
 | `autosend/tests/no-tab-creation.test.mjs` | 18 | `96c1c6773034c1f4` |

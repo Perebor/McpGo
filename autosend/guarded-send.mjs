@@ -36,6 +36,7 @@ export function readReplyIdentity(doc,visible){
  const oldAfter=!!(oldAssistant&&oldUser&&(oldAssistant.compareDocumentPosition?.(oldUser)&2));
  const result={users,assistantCount:assistants.length,modernTurnCount:0,lastUserId:oldId(oldUser)||null,
   latestAssistantAfterUser:oldAfter,latestAssistantId:oldId(oldAssistant),
+  replyIdentityReason:oldAfter?'IDENTIFIED':'LEGACY_ORDER_UNVERIFIED',
   latestAssistantTail:oldAfter?text(oldAssistant).slice(-2000):'',responseText:text(oldAssistant)};
  const turns=list(doc,'[data-virtualized-turn]');
  if(!turns.length)return result;
@@ -43,27 +44,30 @@ export function readReplyIdentity(doc,visible){
  // incomplete, missing, ambiguous or has no verified identity.
  result.latestAssistantAfterUser=false;result.latestAssistantId='';result.latestAssistantTail='';
  result.modernTurnCount=turns.length;
+ // Diagnostic-only reason for the last turn; the acceptance predicates below are unchanged.
+ result.replyIdentityReason='MODERN_TURN_AMBIGUOUS';
+ const reject=(turn,reason)=>{if(turn===turns.at(-1))result.replyIdentityReason=reason;};
  const units=[],valid=[];
  for(const turn of turns){
   const keys=list(turn,'[data-turn-key]'),roles=list(turn,'[data-conversation-role]');
   const uh=roles.filter(e=>attr(e,'data-conversation-role')==='user');
   const ah=roles.filter(e=>attr(e,'data-conversation-role')==='assistant');
   const user=uh[0]?.nextElementSibling,uid=attr(user,'data-chatgpt-search-message-ids');
-  if(keys.length!==1||uh.length!==1||!user||!uuid(uid)||attr(keys[0],'data-turn-key')!==uid||!keys[0].contains(user)||!visible(user))continue;
+  if(keys.length!==1||uh.length!==1||!user||!uuid(uid)||attr(keys[0],'data-turn-key')!==uid||!keys[0].contains(user)||!visible(user)){reject(turn,'MODERN_USER_IDENTITY');continue;}
   const ub=list(user,'[data-user-message-bubble]');
-  if(ub.length>1)continue;
+  if(ub.length>1){reject(turn,'MODERN_USER_BUBBLES');continue;}
   units.push({turn,user,uid,textNode:ub[0]||user});
-  if(ah.length!==1||roles.length!==2)continue;
+  if(ah.length!==1||roles.length!==2){reject(turn,'MODERN_ASSISTANT_ROLES');continue;}
   const head=ah[0],group=head.parentElement,body=head.nextElementSibling;
   if(!body||!group||!keys[0].contains(body)||!visible(body)||
     list(group,'[data-response-body]').length!==1||list(group,'[data-response-body]')[0]!==body||
-    !(head.compareDocumentPosition?.(uh[0])&2))continue;
+    !(head.compareDocumentPosition?.(uh[0])&2)){reject(turn,'MODERN_RESPONSE_BODY');continue;}
   const parts=list(body,'[data-dil-response]'),last=parts.at(-1),aid=attr(last,'data-dil-message-id');
   const ids=attr(group,'data-chatgpt-search-message-ids').split(/[,\s]+/).filter(Boolean);
   if(!parts.length||!visible(last)||!uuid(aid)||!ids.length||ids.some(x=>!uuid(x))||
-    !ids.includes(aid)||aid===uid)continue;
+    !ids.includes(aid)||aid===uid){reject(turn,'MODERN_RESPONSE_ID');continue;}
   const states=list(keys[0],'[data-talvt-turn-state]');
-  if(states.length!==1||attr(states[0],'data-talvt-turn-state')!=='complete'||!states[0].contains(body))continue;
+  if(states.length!==1||attr(states[0],'data-talvt-turn-state')!=='complete'||!states[0].contains(body)){reject(turn,'MODERN_TURN_STATE');continue;}
   valid.push({turn,uid,aid,body});
  }
  const latest=units.at(-1);
@@ -76,7 +80,7 @@ export function readReplyIdentity(doc,visible){
  result.assistantCount=valid.length;
  if(answer?.turn===turns.at(-1)&&latest?.turn===answer.turn&&result.lastUserId===answer.uid&&
     valid.filter(a=>a.aid===answer.aid).length===1){
-  result.latestAssistantAfterUser=true;result.latestAssistantId=answer.aid;
+  result.latestAssistantAfterUser=true;result.latestAssistantId=answer.aid;result.replyIdentityReason='IDENTIFIED';
   result.responseText=text(answer.body);result.latestAssistantTail=result.responseText.slice(-2000);
  }
  return result;

@@ -109,7 +109,7 @@ export const pageInspection=`() => {
   editorSelector:editor?.id==='prompt-textarea'?'#prompt-textarea':'[contenteditable="true"][role="textbox"]',
   sendCount:sendButtons.length,sendEnabled:sendButtons.length===1&&!sendButtons[0].disabled&&sendButtons[0].getAttribute('aria-disabled')!=='true',
   sendSelector:sendButtons.length===1?(sendButtons[0].getAttribute('data-testid')==='send-button'?'[data-testid="send-button"]':'button[aria-label="'+sendButtons[0].getAttribute('aria-label')+'"]'):null,
-  turnCount:Math.max(turns.length,identity.modernTurnCount),genericTitle,latestAssistantAfterUser,latestAssistantId,latestAssistantTail,
+  turnCount:Math.max(turns.length,identity.modernTurnCount),genericTitle,latestAssistantAfterUser,latestAssistantId,latestAssistantTail,replyIdentityReason:identity.replyIdentityReason,
   stop,busyText,connectionInterrupted,continuationAvailable:continuationButtons.length>0,progressText:responseText.slice(-1500),userCount:users.length,assistantCount,
   lastUserText:users.length?(users.at(-1).innerText||users.at(-1).textContent||'').trim():null,
   lastUserId:identity.lastUserId,
@@ -349,7 +349,7 @@ export function classifyPreflightError(error){
 // Owner-enabled continuation only; the assistant text is data, never a local command.
 // Diagnostic-only classification: never grants eligibility or exposes chat text.
 function nextTaskWaitEvidence(page,task){
- const result=(code,error)=>({status:'deferred',reason:'next_task_wait',error,evidence:safeEvidence({code,clickCommitted:false})});
+ const result=(code,error)=>({status:'deferred',reason:'next_task_wait',error,evidence:safeEvidence({code,clickCommitted:false,replyIdentityReason:page?.replyIdentityReason})});
  if(!page||page.latestAssistantAfterUser!==true)return result('NEXT_TASK_REPLY_NOT_IDENTIFIED','Не подтверждён последний ответ ассистента; Send не нажимался');
  if(page.stop||page.busyText||page.connectionInterrupted||page.continuationAvailable||!generationIdle(page))return result('NEXT_TASK_REPLY_NOT_COMPLETE','Ответ ещё не завершён; Send не нажимался');
  const id=/^[a-zA-Z0-9_-]{1,160}$/;

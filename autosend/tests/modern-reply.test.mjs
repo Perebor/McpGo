@@ -60,3 +60,31 @@ test('live search metadata can repeat the identical assistant UUID inside one ex
  const {chat,assistant}=modernFixture();assistant.attrs['data-chatgpt-search-message-ids']=assistantId+' '+assistantId;
  const p=await chat.evaluate(pageInspection);assert.equal(p.latestAssistantId,assistantId);assert.equal(p.latestAssistantAfterUser,true);assert.ok(nextTaskCandidate(p,task()));
 });
+
+test('unidentified modern reply persists only a bounded structural rejection reason, with no Send',async()=>{
+ for(const [option,reason] of [
+  [{state:'streaming'},'MODERN_TURN_STATE'],
+  [{omitAssistant:true},'MODERN_ASSISTANT_ROLES'],
+  [{extraRole:true},'MODERN_ASSISTANT_ROLES'],
+  [{badId:true},'MODERN_RESPONSE_ID']
+ ]){
+  const {chat}=modernFixture(option);
+  const p=await chat.evaluate(pageInspection);
+  assert.equal(p.replyIdentityReason,reason);
+  assert.equal(nextTaskCandidate(p,task()),null);
+  let claims=0;
+  const r=await deliverViaPlaywright(task(),async()=>{claims++;throw Error('must not claim')},{client:new SimulatedMcp([chat]),wait:async()=>{}});
+  assert.equal(r.status,'deferred');
+  assert.equal(r.evidence.code,'NEXT_TASK_REPLY_NOT_IDENTIFIED');
+  assert.equal(r.evidence.replyIdentityReason,reason);
+  assert.equal(chat.clicks,0);assert.equal(claims,0);assert.equal(chat.editorText,'');
+  const serialized=JSON.stringify(r.evidence);
+  for(const secret of [userId,assistantId,olderId,text,url])assert.equal(serialized.includes(secret),false);
+ }
+});
+test('reply identity diagnostic is an enumerated reason, never arbitrary browser data',async()=>{
+ const {safeEvidence}=await import('../chat-state.mjs');
+ assert.equal(safeEvidence({code:'NEXT_TASK_REPLY_NOT_IDENTIFIED',replyIdentityReason:'MODERN_RESPONSE_ID'}).replyIdentityReason,'MODERN_RESPONSE_ID');
+ for(const value of [userId,'PRIVATE_TEXT',text,{},null])assert.equal(safeEvidence({code:'NEXT_TASK_REPLY_NOT_IDENTIFIED',replyIdentityReason:value}).replyIdentityReason,undefined);
+ assert.equal(safeEvidence({code:'USER_BUBBLE_VERIFIED',replyIdentityReason:'MODERN_RESPONSE_ID'}).replyIdentityReason,undefined);
+});
