@@ -177,8 +177,8 @@ test('permanent receipt failure is bounded and fail-closed, preserving staged ev
  const file=path.join(f.profile,'UpgradeHandoff',key+'.json'),rename=fs.renameSync;let calls=0;
  t.mock.method(fs,'renameSync',(from,to)=>{if(to===file){calls++;throw Object.assign(Error('fixture lock'),{code:'EBUSY'})}return rename(from,to)});
  const r=await f.controller.handle(request(key,'exit'));assert.equal(r.status,'BLOCKED');
- assert.equal(calls,5);assert.equal(f.read(key).status,'HELD');assert.equal(f.state.quitCalls,0);
- assert.equal((await f.controller.handle(request(key,'exit'))).status,'BLOCKED');assert.equal(calls,5);
+ assert.equal(calls,8);assert.equal(f.read(key).status,'HELD');assert.equal(f.state.quitCalls,0);
+ assert.equal((await f.controller.handle(request(key,'exit'))).status,'BLOCKED');assert.equal(calls,8);
  assert.equal(fs.readdirSync(path.dirname(file)).filter(x=>x.startsWith(key+'.json.')&&x.endsWith('.tmp')).length,1);
 });
 test('changed destination or uncertain rename effect is never overwritten or retried',async t=>{
@@ -294,4 +294,18 @@ test('small claim clock lag waits until issuedAt; far-future claims stay blocked
  assert.equal(calls.length,1);assert.equal(calls[0].r.requestId,key);assert.equal(calls[0].expiresAt,base+8+15000);assert.ok(calls[0].observed>=base+8);
  const far=id();submitUpdateRequest(f.profile,request(far),{now:()=>base+1000});
  await m.poll();assert.equal(calls.length,1);assert.ok(fs.existsSync(path.join(f.profile,'UpgradeHandoff','Claimed',far+'.prepare.json')));
+});
+
+
+test('EXIT publication tolerates a lock beyond the initial short retry window',async t=>{
+ const f=fixture(t),key=id();await f.controller.handle(request(key));
+ const file=path.join(f.profile,'UpgradeHandoff',key+'.json'),rename=fs.renameSync;let calls=0;
+ t.mock.method(fs,'renameSync',(from,to)=>{
+  if(to===file&&++calls<=5)throw Object.assign(Error('fixture prolonged sharing violation'),{code:'EPERM'});
+  return rename(from,to);
+ });
+ const r=await f.controller.handle(request(key,'exit'));
+ assert.equal(r.status,'EXIT_REQUESTED');
+ assert.equal(f.read(key).status,'EXIT_REQUESTED');
+ assert.equal(calls,6);assert.equal(f.state.holdCalls,1);assert.equal(f.state.quitCalls,1);
 });

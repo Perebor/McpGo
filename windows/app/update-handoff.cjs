@@ -21,7 +21,7 @@ function parseHandoffArgs(args){
 // Windows readers can briefly deny delete-sharing on an existing receipt.
 // Retry only publication of the exact staged bytes, never the handoff itself.
 // Synchronous bounded wait keeps the controller's single-writer section intact.
-const RECEIPT_RETRY_MS=[10,20,40,80];
+const RECEIPT_RETRY_MS=[10,20,40,80,160,320,640];
 function receiptBytes(file){
  const s=fs.lstatSync(file);
  if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size>4096)throw Error('RECEIPT_UNTRUSTED');

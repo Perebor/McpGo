@@ -51,7 +51,7 @@
 | `terminal/doctor-tunnel.sh` | 9 | `75ee2ac7c68d68dc` |
 | `terminal/files_tools.cjs` | 139 | `00833d22bcbb711c` |
 | `terminal/interactive_runtime.cjs` | 162 | `e8b1bf2a9c8c1d6b` |
-| `terminal/job_runtime.js` | 390 | `2c9cf5a82161ec42` |
+| `terminal/job_runtime.js` | 424 | `6f1420c0dceea399` |
 | `terminal/job_worker.js` | 177 | `a415ca0b0aff654c` |
 | `terminal/maintenance-gate.cjs` | 82 | `3370999581ef61b7` |
 | `terminal/platform.js` | 45 | `5d78a5be96f3df54` |
@@ -264,7 +264,7 @@
 | `windows/app/settings.cjs` | 129 | `b3872286f24021ff` |
 | `windows/app/skills.cjs` | 21 | `92cadd2cdc79f687` |
 | `windows/app/style.css` | 208 | `8b9f14f88ceab528` |
-| `windows/app/update-handoff.cjs` | 155 | `5c8dd1b9f8fa0db2` |
+| `windows/app/update-handoff.cjs` | 155 | `6166f1a08a193adb` |
 | `windows/app/update-mailbox.cjs` | 170 | `da227d0fc2a2e303` |
 | `windows/app/updates.cjs` | 87 | `2f002f3e87959bb7` |
 | `windows/app/upgrade-orchestrator.cjs` | 235 | `a8f7a8a3836c769b` |
@@ -293,9 +293,10 @@
 | `windows/tests/mcp06-health-contract.test.cjs` | 173 | `2c22ae2080c6a661` |
 | `windows/tests/mcp06-health-ui.test.cjs` | 38 | `333abe27e83df0f5` |
 | `windows/tests/mcp06-persistent-restart-budget.test.cjs` | 105 | `42dc9877c40d4b46` |
+| `windows/tests/mcp07-job-publication.test.cjs` | 36 | `fd4f6e90209d3c6d` |
 | `windows/tests/mcp07-maintenance-services.test.cjs` | 82 | `0eace3c7eab4f5fd` |
 | `windows/tests/mcp07-maintenance-transaction.test.cjs` | 93 | `7bcfba6ff2ae3b0f` |
-| `windows/tests/mcp07-native-handoff.test.cjs` | 297 | `df519d757529c18b` |
+| `windows/tests/mcp07-native-handoff.test.cjs` | 311 | `dd5d24891f3d81ed` |
 | `windows/tests/mcp07-nsis-fixture-config.test.cjs` | 32 | `b51b094cfa3d51f5` |
 | `windows/tests/mcp07-nsis-handoff-integration.test.cjs` | 138 | `844774ac27d0f8a2` |
 | `windows/tests/mcp07-production-adapter.test.cjs` | 68 | `fda0cce851f11b7d` |
@@ -333,6 +334,6 @@
 | `windows/tools/test-registered-nsis-handoff.cjs` | 231 | `ab7737e03786a84c` |
 | `windows/verify-build.py` | 121 | `3e5738edcfd068dc` |
 
-Всего файлов в выбранном source-only срезе: **326**.
+Всего файлов в выбранном source-only срезе: **327**.
 
 Важно: отсутствие файла в этом инвентаре не доказывает отсутствие выполняемого кода где-либо на диске. Исторические или генерируемые компоненты намеренно исключены; для публичного исходного архива требуется отдельный полный аудит tree.
