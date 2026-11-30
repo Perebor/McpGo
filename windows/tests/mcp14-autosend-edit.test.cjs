@@ -106,3 +106,26 @@ test('editor submits the current URL and prompt to update, then exits edit mode'
  assert.equal(context.editingTaskId,null);
  assert.equal(refreshes,1);
 });
+
+
+test('save retains the preview only for the unchanged confirmed target',async()=>{
+ const begin=source.indexOf('async function doTask(action,id,extra={}){');
+ const end=source.indexOf('function autosendTabHealth(',begin);
+ assert.ok(begin>=0&&end>begin);
+ for(const urlChanged of [false,true]){
+  const prior={targetUrl:URL,ready:true};
+  const previewResults=new Map([['edit-fixture',prior],['other',prior]]);
+  const feedback={textContent:''};
+  const calls=[];
+  const context={previewResults,pendingFirstStarts:new Set(),$:()=>feedback,
+   window:{mcpgo:{serviceAction:async(...args)=>{calls.push(args);return {task:fixture(),urlChanged,requiresPreview:urlChanged}}}},
+   refreshTasks:async()=>{},message:()=>{throw Error('unexpected error')}};
+  vm.runInNewContext(source.slice(begin,end)+';globalThis.saveTask=doTask;',context);
+  await context.saveTask('update','edit-fixture',{message:'edited'});
+  assert.equal(previewResults.get('edit-fixture'),urlChanged?undefined:prior);
+  assert.equal(previewResults.get('other'),prior);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0][2].action,'update');
+  assert.match(feedback.textContent,urlChanged?/проверьте вкладку/:/Подтверждение вкладки сохранено/);
+ }
+});

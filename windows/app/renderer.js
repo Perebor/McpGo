@@ -544,7 +544,7 @@ function projectEditForm(task){
  prompt.rows=6;prompt.maxLength=8000;prompt.required=true;
  prompt.value=String(task.message||'');
  messageGroup.append(messageLabel,prompt);
- const hint=element('small','Сохранение не отправляет сообщение. Задание останется на паузе; после изменения подтвердите точную вкладку кнопкой «Проверить без отправки».');
+ const hint=element('small','Сохранение не отправляет сообщение. Задание останется на паузе. Изменение текста сохраняет подтверждение вкладки; при смене ссылки подтвердите точную вкладку кнопкой «Проверить без отправки».');
  const actions=element('div','');actions.className='actions';
  const save=element('button','Сохранить изменения');save.type='submit';save.className='primary';
  const cancel=element('button','Отмена');cancel.type='button';cancel.className='minor';
@@ -649,15 +649,16 @@ async function doTask(action,id,extra={}){
   if(pendingFirstStarts.has(id))return;
   pendingFirstStarts.add(id);
  }
- previewResults.delete(id);
+ if(action!=='update')previewResults.delete(id);
  try{
   const result=await window.mcpgo.serviceAction('autosend','/api/tasks',{...extra,action,id});
+  if(action==='update'&&result.urlChanged)previewResults.delete(id);
   await refreshTasks();
   $('autosend-feedback').textContent=
     action==='start_first'?(result.alreadyStarted?'Первый запуск уже запрошен. Повторная Send не ставится.':'Первый запуск поставлен в очередь после проверки вкладки. Это ещё не квитанция доставки.'):
     action==='force_remove'?(result.pending?'Задание скрыто; удаление завершится после текущей проверки. Возможная отправка не отменяется.':'Расписание принудительно удалено. Диагностика сохранена. Возможная отправка не отменяется.'):
     action==='confirm_received'?'Получение подтверждено. Расписание на паузе.':
-    action==='set_interval_offset'?'Смещение сохранено; расписание осталось на паузе.':action==='update'?'Изменения сохранены. Задание осталось на паузе; проверьте вкладку без отправки.':'';
+    action==='set_interval_offset'?'Смещение сохранено; расписание осталось на паузе.':action==='update'?(result.requiresPreview?'Изменения сохранены. Задание осталось на паузе; проверьте вкладку без отправки.':'Изменения сохранены. Подтверждение вкладки сохранено; задание осталось на паузе.'):'';
  return result;
   }catch(e){$('autosend-feedback').textContent=e.message;message(e.message,true)}
  finally{if(action==='start_first')pendingFirstStarts.delete(id)}

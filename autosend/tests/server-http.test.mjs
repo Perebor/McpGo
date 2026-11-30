@@ -459,7 +459,7 @@ test('owner can edit a paused McpGo Next Task chat URL and prompt without recrea
   assert.equal(result.attempts[0].id,'prior-verified-attempt');
  }finally{await shutdown(instance)}
 });
-test('editing a message only preserves the current chat URL and still requires a fresh preview',async()=>{
+test('editing a message only preserves current chat and durable binding',async()=>{
  const task=editableNextTask({first_cycle_started_at:'2026-11-29T04:00:00.000Z'});
  const instance=await startIsolated({version:1,tasks:[task],attempts:[]});
  try{
@@ -473,7 +473,7 @@ test('editing a message only preserves the current chat URL and still requires a
   assert.equal(updated.next_task_mode,true);
   assert.equal(updated.status,'paused');
   assert.equal(updated.enabled,false);
-  assert.equal(updated.next_task_binding,undefined);
+  assert.deepEqual(updated.next_task_binding,task.next_task_binding);
   assert.equal(updated.first_cycle_started_at,task.first_cycle_started_at);
   assert.equal(updated.delivery_count,13);
  }finally{await shutdown(instance)}

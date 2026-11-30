@@ -60,3 +60,32 @@ test('encrypted synthetic backup restore preserves unresolved receipt and interv
   assert.deepEqual(core.dueTasks(roundtrip,Date.now()),[]);
  }finally{fs.rmSync(root,{recursive:true,force:true})}
 });
+
+
+test('editing preserves actual task approval on text changes and revokes only the changed URL',async()=>{
+ const {TabApproval}=await import('../tab-approval.mjs');
+ const {sameChatGPTConversation}=await import('../../playwright/chatgpt-url.mjs');
+ for(const urlChanged of [false,true]){
+  const task=core.newTask(body,1000);
+  const oldUrl=task.url;
+  const approvedTabs=new TabApproval();
+  approvedTabs.update(task.id,true);
+  approvedTabs.update('independent-task',true);
+  const db={tasks:[task],attempts:[{result:'verified'}]};
+  let writes=0;
+  const context={...core,db,find:()=>task,persist:()=>writes++,workerBusy:false,
+   currentScheduledTaskId:null,approvedTabs,browserOnline:true,sameChatGPTConversation};
+  const op=vm.runInNewContext(source[0]+'\noperation',context);
+  const result=op('update',{action:'update',id:task.id,message:'edited',
+   url:urlChanged?'https://chatgpt.com/c/00000000-0000-4000-8000-000000000002':oldUrl});
+  assert.equal(approvedTabs.has(task.id),!urlChanged);
+  assert.equal(approvedTabs.has('independent-task'),true);
+  assert.equal(result.requiresPreview,urlChanged);
+  assert.equal(result.sendBlocked,true);
+  assert.equal(task.status,'paused');
+  assert.equal(task.next_at,null);
+  assert.equal(task.message,'edited');
+  assert.equal(writes,1);
+  assert.equal(db.attempts.length,1);
+ }
+});

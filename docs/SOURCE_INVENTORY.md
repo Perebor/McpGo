@@ -148,7 +148,7 @@
 | `autosend/preview-check.mjs` | 80 | `d0181e58cf7ef9e4` |
 | `autosend/reconciliation.mjs` | 166 | `0476f93271a06880` |
 | `autosend/schedule.mjs` | 146 | `04445c15bf9cea3d` |
-| `autosend/server.mjs` | 894 | `91e958b93cfa4780` |
+| `autosend/server.mjs` | 894 | `a5b9f88e96929ff0` |
 | `autosend/simulated-browser.mjs` | 172 | `de94c11634d4d9c0` |
 | `autosend/smart-continuation.mjs` | 35 | `4bc9841d3367a1df` |
 | `autosend/smart-v2-browser.mjs` | 82 | `3701df89aa1b5d19` |
@@ -175,14 +175,14 @@
 | `autosend/tests/mcp03-recovery.test.mjs` | 188 | `32d1995ff45decdc` |
 | `autosend/tests/model-use-ledger.test.mjs` | 96 | `93af96468d863f3c` |
 | `autosend/tests/modern-reply.test.mjs` | 62 | `f60084c22fab412c` |
-| `autosend/tests/mutation-guard.test.mjs` | 62 | `01f940841ac5132f` |
+| `autosend/tests/mutation-guard.test.mjs` | 91 | `9b68f7ac3bebd87d` |
 | `autosend/tests/next-task.test.mjs` | 145 | `b2432769c7928061` |
 | `autosend/tests/no-tab-creation.test.mjs` | 18 | `96c1c6773034c1f4` |
 | `autosend/tests/preview-check.test.mjs` | 71 | `9303b2d1fe909246` |
 | `autosend/tests/reconciliation.test.mjs` | 245 | `b57ff6f7eb74987d` |
 | `autosend/tests/schedule-modes.test.mjs` | 149 | `a0d7187385e8116a` |
 | `autosend/tests/server-handoff.test.mjs` | 139 | `fd036f8ede25bd9c` |
-| `autosend/tests/server-http.test.mjs` | 543 | `09ddccdb1c425a65` |
+| `autosend/tests/server-http.test.mjs` | 543 | `ca7cb6cef9742785` |
 | `autosend/tests/simulator.test.mjs` | 246 | `5a291fd7b5cd6b07` |
 | `autosend/tests/stream-monitor.test.mjs` | 110 | `7ad1d8b006a19785` |
 | `autosend/tests/transition-journal.test.mjs` | 106 | `56ad90f80c747d30` |
@@ -259,7 +259,7 @@
 | `windows/app/onboarding.cjs` | 63 | `bc4191e562a54379` |
 | `windows/app/preload.cjs` | 34 | `4fcf1713f29fe030` |
 | `windows/app/project-view.js` | 106 | `8e1c3afca331ccc9` |
-| `windows/app/renderer.js` | 943 | `9f96f557f6d54a67` |
+| `windows/app/renderer.js` | 944 | `1020859e49323563` |
 | `windows/app/runtime.cjs` | 722 | `d0e46de4f973da8d` |
 | `windows/app/settings.cjs` | 129 | `b3872286f24021ff` |
 | `windows/app/skills.cjs` | 21 | `92cadd2cdc79f687` |
@@ -311,7 +311,7 @@
 | `windows/tests/mcp12-usage-packaging.test.cjs` | 17 | `d5ef9b919f236fe5` |
 | `windows/tests/mcp12-verified-work-ui.test.cjs` | 24 | `79103aa900f5df08` |
 | `windows/tests/mcp13-project-view.test.cjs` | 174 | `c1d328123b5e9df1` |
-| `windows/tests/mcp14-autosend-edit.test.cjs` | 108 | `83ade5c0d7b689ea` |
+| `windows/tests/mcp14-autosend-edit.test.cjs` | 131 | `0bfb18e37b044d3d` |
 | `windows/tests/mcp36-browser-ledger-packaging.test.cjs` | 34 | `db0096167a907673` |
 | `windows/tests/mcp36-ci-runtime.test.cjs` | 25 | `fb6d339c4b6d7259` |
 | `windows/tests/native-integration.test.cjs` | 101 | `729ca71e70d621c5` |

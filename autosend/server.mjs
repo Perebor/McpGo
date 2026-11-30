@@ -293,20 +293,20 @@ function operation(action,body){
    try{
     Object.assign(t,updated);
     t.schedule_revision=(t.schedule_revision||0)+1;
-    delete t.next_task_binding;
+    if(urlChanged)delete t.next_task_binding;
     delete t.watchdog;
     if(urlChanged)t.first_cycle_started_at=null;
     pause(t);
     t.manual_once=false;t.safe_retry_count=0;
-    t.last_error='Настройки изменены. Подтвердите точную вкладку кнопкой «Проверить без отправки».';
+    t.last_error=urlChanged||!approvedTabs.has(t.id)?'Настройки изменены. Подтвердите точную вкладку кнопкой «Проверить без отправки».':'';
     persist();
    }catch(error){
     for(const key of Object.keys(t))delete t[key];
     Object.assign(t,before);
     throw error;
    }
-   approvedTabs.update(t.id,false);browserOnline=approvedTabs.size>0;
-   return {task:t,paused:true,sendBlocked:true,requiresPreview:true,urlChanged};
+   if(urlChanged){approvedTabs.update(t.id,false);browserOnline=approvedTabs.size>0;}
+   return {task:t,paused:true,sendBlocked:true,requiresPreview:!approvedTabs.has(t.id),urlChanged};
   }
   case 'set_result_trigger':{
    const t=find(body.id);
